@@ -1,0 +1,1106 @@
+import { firstRule as RULE_START, ruling, align, visualLines, lineMetrics } from './ruled.js'
+import { recognize, cutInk } from './geometry.js'
+import { $, el, segments, hide, toast } from './ui.js'
+import { stroke } from './ink.js'
+import { scrollbars } from './scrollbars.js'
+import { doc, path, prefs, assets, dirty, remember, updateStatus } from './store.js'
+export const HEAD = 104,
+  W = 1086,
+  LEFT = 41,
+  WRITE = 1115.4
+export const view = $('viewport'),
+  canvas = $('canvas')
+export let tool = 'select',
+  scale = 1,
+  selection = new Set()
+let width = W,
+  expanded = 0,
+  height = 3400,
+  act = null,
+  undo = [],
+  redo = [],
+  hand = false
+const nodes = new Map()
+export const svg = (tag, attrs = {}) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const [key, val] of Object.entries(attrs)) s.setAttribute(key, val)
+  return s
+}
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n))
+const round = (n) => Math.round(n * 10) / 10
+const notify = () => window.dispatchEvent(new Event('tools'))
+export const busy = () => !!act
+let lightPaper = false
+const rgb = (c) =>
+  c
+    .slice(1)
+    .match(/../g)
+    .map((n) => parseInt(n, 16))
+const luma = ([r, g, b]) => r * 0.299 + g * 0.587 + b * 0.114
+// Adapt only the display color. Never overwrite ink when changing modes.
+export function inkColor(c, light = lightPaper) {
+  const channels = rgb(c),
+    value = luma(channels)
+  if (light && value > 150) {
+    const min = Math.min(...channels)
+    return 'rgb(' + channels.map((n) => Math.round((n - min) * 0.72 + 28)).join(',') + ')'
+  }
+  if (!light && value < 72) {
+    const shift = 220 - Math.max(...channels)
+    return 'rgb(' + channels.map((n) => n + shift).join(',') + ')'
+  }
+  return c
+}
+export function art(o, white = false) {
+  const color =
+    o.type === 'img' || o.type === 'mark' || o.fixedInk
+      ? o.color
+      : inkColor(o.color, white || lightPaper)
+  if (o.type === 'img')
+    return svg('image', {
+      x: o.x,
+      y: o.y,
+      width: o.w,
+      height: o.h,
+      href: 'data:image/' + o.file.split('.').at(-1) + ';base64,' + assets[o.file],
+    })
+  if (o.type === 'text') {
+    const t = svg('text', {
+      x: o.x,
+      y: o.y + o.size,
+      fill: color,
+      'font-size': o.size,
+      'font-family': 'Quattro, Segoe UI, sans-serif',
+      'xml:space': 'preserve',
+    })
+    if (o.ruled) t.setAttribute('data-ruled', '')
+    for (const [i, line] of visualLines(o).entries()) {
+      const span = svg('tspan', {
+        x: o.x,
+        y: o.y + (o.ruled ? o.baseline : o.size) + i * (o.ruled ? o.step : o.size * 1.4),
+      })
+      span.textContent = line
+      t.append(span)
+    }
+    return t
+  }
+  return svg('path', {
+    transform: 'translate(' + o.x + ' ' + o.y + ')',
+    d: o.d,
+    fill: 'none',
+    stroke: color,
+    'stroke-width': o.size,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    opacity: o.type === 'mark' ? 0.39 : 1,
+  })
+}
+function drawObject(o) {
+  const node = art(o)
+  node.obj = o
+  node.dataset.ink = ''
+  nodes.set(o, node)
+  canvas.append(node)
+}
+const setTracks = scrollbars(view, panTo)
+let rightmost = 0,
+  lowest = 0
+function measure() {
+  rightmost = 0
+  lowest = 0
+  for (const o of doc.items) {
+    const extra = o.type === 'img' ? 0 : o.size / 2
+    rightmost = Math.max(rightmost, o.x + o.w + extra)
+    lowest = Math.max(lowest, o.y + o.h + extra)
+  }
+}
+function tracks(reset = false) {
+  setTracks(
+    rightmost ? Math.ceil((rightmost + 26) * scale) : 0,
+    lowest ? Math.ceil((HEAD + lowest + 42) * scale) : 0,
+    reset
+  )
+}
+function changed() {
+  measure()
+  tracks()
+  $('objectCount').textContent = doc.items.length + (doc.items.length === 1 ? ' object' : ' objects')
+  notify()
+}
+function redraw() {
+  canvas.replaceChildren()
+  nodes.clear()
+  for (const o of doc.items) drawObject(o)
+  showSelection()
+  changed()
+}
+export function extent() {
+  return lowest
+}
+export function sheetStyle() {
+  const p = doc.paper,
+    theme = getComputedStyle(document.body)
+  // Legacy custom colors are preserved.
+  const followTheme =
+    p.followTheme ?? (p.paper === '#201f1e' && p.rule === '#1b4059' && p.edge === '#95343b')
+  if (!followTheme) return { ...p, followTheme }
+  const css = (key) => theme.getPropertyValue(key).trim()
+  return { ...p, followTheme, paper: css('--bg'), rule: css('--ruling'), edge: css('--margin') }
+}
+export function paperStyle() {
+  const paper = $('paper'),
+    p = sheetStyle()
+  const light = luma(rgb(p.paper)) > 150
+  if (light !== lightPaper) {
+    lightPaper = light
+    for (const [o, node] of nodes) {
+      if (o.type !== 'img' && o.type !== 'mark' && !o.fixedInk)
+        node.setAttribute(o.type === 'text' ? 'fill' : 'stroke', inkColor(o.color))
+    }
+    notify()
+  }
+  view.style.setProperty('--sheet', p.paper)
+  view.style.setProperty('--page-fg', p.followTheme ? 'var(--fg)' : light ? '#202020' : '#eeeeee')
+  for (const k of ['rule', 'edge']) paper.style.setProperty('--' + k, p[k])
+  paper.style.setProperty('--gap', p.gap * scale + 'px')
+  paper.style.setProperty('--rule-start', RULE_START + 'px')
+  paper.style.setProperty('--write', WRITE + 'px')
+  paper.dataset.pattern = p.pattern
+  paper.classList.toggle('noGuide', !prefs.showGuide)
+}
+export function contentWidth() {
+  return Math.max(W, Math.ceil(rightmost + 30))
+}
+function dimensions() {
+  const px = Math.max(view.clientWidth, Math.ceil(scale * expanded))
+  width = px / scale
+  const py = Math.ceil(height * scale)
+  eraseCursor()
+  view.style.setProperty('--scale', scale)
+  view.style.setProperty('--head', HEAD * scale + 'px')
+  view.style.setProperty('--titleWidth', Math.max(285, view.clientWidth / scale - 80) + 'px')
+  $('paper').style.setProperty('--gap', doc.paper.gap * scale + 'px')
+  $('bounds').style.width = px + 'px'
+  $('bounds').style.height = py + HEAD * scale + 'px'
+  canvas.setAttribute('viewBox', '0 0 ' + width + ' ' + py / scale)
+  canvas.setAttribute('width', px)
+  canvas.setAttribute('height', py)
+  tracks()
+}
+function grow(x, y) {
+  if (x < width - 1 && y < height - 300) return
+  if (x >= width - 1) expanded = Math.ceil(x + Math.max(500, (view.clientWidth * 0.6) / scale))
+  if (y >= height - 300) height = y + 1800
+  dimensions()
+}
+function panTo(left, top) {
+  const right = (left + view.clientWidth) / scale,
+    bottom = (top + view.clientHeight) / scale - HEAD
+  if (right > width + 0.01 || bottom > height - 250) grow(right > width + 0.01 ? right : 0, bottom)
+  view.scrollLeft = left
+  view.scrollTop = top
+}
+export function layout(zoom = prefs.zoom, cy = 0, cx = 0) {
+  if (!doc || !view.clientWidth) return
+  $('inlineText')?.finishEdit()
+  const y = (view.scrollTop + cy) / scale,
+    x = (view.scrollLeft + cx) / scale
+  const fit = zoom === 'fit',
+    span = contentWidth()
+  prefs.zoom = zoom
+  scale = fit ? view.clientWidth / span : parseFloat(zoom) / 100
+  if (!Number.isFinite(scale) || scale <= 0) scale = 1
+  $('zoom').textContent = fit ? 'Fit content' : zoom
+  $('zoom').setAttribute('aria-label', 'Zoom · ' + $('zoom').textContent)
+  height = Math.max(height, y + view.clientHeight / scale + 800)
+  expanded = fit ? 0 : Math.max(rightmost ? rightmost + 30 : 0, view.scrollLeft > 0 ? expanded : 0)
+  dimensions()
+  panTo(fit ? 0 : Math.max(0, x * scale - cx), y * scale - cy)
+  if (selection.size) showSelection()
+  remember()
+}
+export function headingParts() {
+  if (!doc.createdAt) return []
+  const time = new Date(doc.createdAt)
+  return [
+    time.toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    }),
+    time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+  ]
+}
+export function reset() {
+  selection.clear()
+  choose(tool)
+  undo = []
+  redo = []
+  const y = Number(prefs.positions[path]) || 0,
+    x = Number(prefs.horizontal[path]) || 0
+  view.scrollTop = view.scrollLeft = 0
+  $('created').dateTime = doc.createdAt || ''
+  $('created').replaceChildren(...headingParts().map((label) => el('span', '', label)))
+  expanded = 0
+  paperStyle()
+  redraw()
+  height = Math.max(3400, extent() + 1700, y + 2000)
+  layout()
+  panTo(prefs.zoom === 'fit' ? 0 : x * scale, y * scale)
+  tracks(true)
+}
+let observedWidth = 0
+new ResizeObserver(() => {
+  if (observedWidth !== view.clientWidth) {
+    observedWidth = view.clientWidth
+    layout()
+  } else if (doc) {
+    // When the horizontal scrollbar appears, keep the current pan and scale.
+    const bottom = (view.scrollTop + view.clientHeight) / scale
+    if (bottom > height - 300) grow(0, bottom)
+  }
+}).observe(view)
+view.onscroll = () => {
+  if (!doc) return
+  if (view.scrollTop + view.clientHeight > height * scale - 500) {
+    height += 2400
+    dimensions()
+  }
+  prefs.positions[path] = Math.round(view.scrollTop / scale)
+  prefs.horizontal[path] = Math.round(view.scrollLeft / scale)
+  remember()
+}
+view.onwheel = (e) => {
+  if (!doc) return
+  if (!e.ctrlKey) {
+    // Route wheel events over the editor and SVG to the same growing viewport.
+    e.preventDefault()
+    const factor = e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? view.clientHeight : 1
+    const dx = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX
+    const dy = e.shiftKey ? 0 : e.deltaY
+    panTo(Math.max(0, view.scrollLeft + dx * factor), Math.max(0, view.scrollTop + dy * factor))
+    return
+  }
+  e.preventDefault()
+  if (act) return
+  const r = view.getBoundingClientRect()
+  layout(
+    clamp(Math.round(scale * 20) * 5 + (e.deltaY > 0 ? -5 : 5), 25, 250) + '%',
+    e.clientY - r.top,
+    e.clientX - r.left
+  )
+}
+function eraseCursor() {
+  if (tool !== 'erase' || prefs.eraser !== 'partial') return
+  const r = Math.max(2, Math.round((scale * prefs.eraseWidth) / 2)),
+    c = r + 2,
+    n = c * 2
+  const art =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+    n +
+    '" height="' +
+    n +
+    '"><circle cx="' +
+    c +
+    '" cy="' +
+    c +
+    '" r="' +
+    r +
+    '" fill="white" fill-opacity=".14" stroke="black" stroke-width="3"/><circle cx="' +
+    c +
+    '" cy="' +
+    c +
+    '" r="' +
+    r +
+    '" fill="none" stroke="white"/></svg>'
+  canvas.style.cursor =
+    'url("data:image/svg+xml,' + encodeURIComponent(art) + '") ' + c + ' ' + c + ', crosshair'
+}
+export function choose(t) {
+  if (act) return
+  tool = t
+  canvas.dataset.tool = t
+  canvas.style.cursor =
+    t === 'hand'
+      ? 'grab'
+      : t === 'select'
+        ? 'default'
+        : t === 'text' || t === 'ruled'
+          ? 'text'
+          : 'crosshair'
+  eraseCursor()
+  if (tool !== 'select') {
+    selection.clear()
+    showSelection()
+  }
+  notify()
+}
+export const canUndo = () => undo.length > 0,
+  canRedo = () => redo.length > 0
+export function setRuling(k, value) {
+  if (doc.paper[k] === value) return
+  undo.push({ items: doc.items, paper: { ...doc.paper } })
+  if (undo.length > 80) undo.shift()
+  redo = []
+  doc.paper[k] = value
+  if (doc.paper.realign !== false) doc.items = doc.items.map((o) => (o.ruled ? align(o, doc.paper) : o))
+  selection.clear()
+  paperStyle()
+  redraw()
+  grow(0, extent())
+  dirty()
+}
+function commit(items, increment = false) {
+  undo.push(doc.items)
+  if (undo.length > 80) undo.shift()
+  redo = []
+  if (increment) items.at(-1).id ||= crypto.randomUUID()
+  else for (const item of items) item.id ||= crypto.randomUUID()
+  doc.items = items
+  if (increment) {
+    drawObject(items.at(-1))
+    changed()
+  } else redraw()
+  dirty()
+}
+export function step(back) {
+  if (act) return
+  const a = back ? undo : redo
+  if (!a.length) return
+  const entry = a.pop(),
+    stack = back ? redo : undo
+  if (Array.isArray(entry)) {
+    stack.push(doc.items)
+    doc.items = entry
+  } else {
+    stack.push({ items: doc.items, paper: { ...doc.paper } })
+    doc.items = entry.items
+    doc.paper = entry.paper
+    paperStyle()
+  }
+  selection.clear()
+  redraw()
+  dirty()
+}
+export function removeSelection() {
+  if (selection.size && !act) {
+    let list = doc.items.filter((o) => !selection.has(o))
+    selection.clear()
+    commit(list)
+  }
+}
+export function placeItems(items) {
+  const bounds = rect(items)
+  const left = view.scrollLeft / scale,
+    top = view.scrollTop / scale - HEAD
+  const right = left + view.clientWidth / scale,
+    bottom = top + view.clientHeight / scale
+  const offset = 18 / scale
+  let x = bounds.x,
+    y = bounds.y
+  if (selection.size) {
+    const prev = rect()
+    if (Math.abs(prev.w - bounds.w) < 0.1 && Math.abs(prev.h - bounds.h) < 0.1) {
+      x = prev.x + offset
+      y = prev.y + offset
+    }
+  }
+  if (x < left || x + bounds.w > right) x = left + LEFT
+  if (y < top || y + bounds.h > bottom) y = Math.max(30, top + 36 / scale)
+  const dx = x - bounds.x,
+    dy = y - bounds.y
+  const pasted = items.map((o) => ({ ...o, id: crypto.randomUUID(), x: o.x + dx, y: o.y + dy }))
+  choose('select')
+  selection = new Set(pasted)
+  grow(x + bounds.w + 20, y + bounds.h + 20)
+  commit([...doc.items, ...pasted])
+  if ((HEAD + y) * scale > view.scrollTop + view.clientHeight - 40)
+    panTo(view.scrollLeft, (HEAD + y) * scale - 40)
+}
+function rect(objects = selection) {
+  const a = [...objects],
+    x = Math.min(...a.map((o) => o.x)),
+    y = Math.min(...a.map((o) => o.y))
+  return {
+    x,
+    y,
+    w: Math.max(...a.map((o) => o.x + o.w)) - x,
+    h: Math.max(...a.map((o) => o.y + o.h)) - y,
+  }
+}
+function clearHandles() {
+  canvas.querySelectorAll('#outline,[data-grip]').forEach((n) => n.remove())
+}
+function outline(r, image = false) {
+  const gap = (image ? 1 : 4) / scale
+  canvas.append(
+    svg('rect', {
+      id: 'outline',
+      x: r.x - gap,
+      y: r.y - gap,
+      width: r.w + 2 * gap,
+      height: r.h + 2 * gap,
+      stroke: 'var(--selection, var(--accent))',
+      'stroke-width': 1.45 / scale,
+      'stroke-dasharray': image ? 'none' : '6 4',
+      fill: image ? 'none' : 'color-mix(in srgb, var(--selection,var(--accent)) 7%, transparent)',
+      'pointer-events': 'none',
+    })
+  )
+}
+function showSelection(preview) {
+  clearHandles()
+  if (!selection.size) return
+  const obj = [...selection][0]
+  const image = selection.size === 1 && obj.type === 'img'
+  const r = preview || rect()
+  outline(r, image)
+  if (!image) return
+  // Handles have the same hit area at every zoom.
+  for (const [corner, id] of [
+    ['nw', 'nwHandle'],
+    ['ne', 'topHandle'],
+    ['sw', 'swHandle'],
+    ['se', 'handle'],
+  ]) {
+    const x = r.x + (corner[1] === 'e' ? r.w : 0),
+      y = r.y + (corner[0] === 's' ? r.h : 0)
+    const grip = svg('g', {
+      id,
+      'data-grip': corner,
+      cursor: (corner === 'nw' || corner === 'se' ? 'nwse' : 'nesw') + '-resize',
+      transform: 'translate(' + x + ' ' + y + ') scale(' + 1 / scale + ')',
+    })
+    grip.append(
+      svg('rect', { x: -10, y: -10, width: 20, height: 20, fill: 'transparent' }),
+      svg('rect', {
+        x: -5,
+        y: -5,
+        width: 10,
+        height: 10,
+        rx: 2,
+        stroke: 'var(--selection, var(--accent))',
+        'stroke-width': 1.5,
+        fill: 'var(--surface)',
+      })
+    )
+    canvas.append(grip)
+  }
+}
+// Distances are in page units. Keep the snap zone constant on screen.
+function snapImage(left, right, skip) {
+  const paper = $('paper')
+  paper.classList.add('aligning')
+  const dl = LEFT - left,
+    dr = LEFT + WRITE - right
+  const delta = Math.abs(dl) <= Math.abs(dr) ? dl : dr
+  const hit = !skip && Math.abs(delta) * scale <= 10
+  paper.classList.toggle('snapLeft', hit && Math.abs(dl - delta) < 0.1)
+  paper.classList.toggle('snapRight', hit && Math.abs(dr - delta) < 0.1)
+  return hit ? delta : 0
+}
+
+function snapRow(top, bottom, skip) {
+  const paper = $('paper')
+  paper.classList.remove('snapRow')
+  const { pattern, gap } = doc.paper
+  if (skip || (pattern !== 'lines' && pattern !== 'grid')) return null
+  const step = pattern === 'grid' ? gap / 2 : gap
+  let offset = null,
+    guide
+  for (const edge of [top, bottom]) {
+    if (!Number.isFinite(edge)) continue
+    const line = RULE_START + Math.round((edge - RULE_START) / step) * step
+    const delta = line - edge
+    if (line < 0 || Math.abs(delta) > Math.min(10 / scale, step * 0.22)) continue
+    if (offset === null || Math.abs(delta) < Math.abs(offset)) {
+      offset = delta
+      guide = line
+    }
+  }
+  if (offset !== null) {
+    paper.style.setProperty('--snap-y', guide * scale + 'px')
+    paper.classList.add('snapRow')
+  }
+  return offset
+}
+function resizeImage(a, dx, dy, skip) {
+  const { obj: o, corner } = a,
+    left = corner[1] === 'w',
+    top = corner[0] === 'n'
+  // Project pointer travel onto the diagonal. The opposite corner stays put.
+  const u = left ? -dx : dx,
+    v = top ? -dy : dy
+  const factor = 1 + (u * o.w + v * o.h) / (o.w * o.w + o.h * o.h)
+  const limit = Math.min(
+    left ? 1 + o.x / o.w : Infinity,
+    top ? 1 + o.y / o.h : Infinity,
+    50000 / Math.max(o.w, o.h)
+  )
+  const proposed = o.w * factor
+  const offset = snapImage(
+    left ? o.x + o.w - proposed : Infinity,
+    left ? Infinity : o.x + proposed,
+    skip
+  )
+  // One scale factor preserves the aspect ratio. Give the side margins priority.
+  const paper = $('paper')
+  const sideHit = paper.classList.contains('snapLeft') || paper.classList.contains('snapRight')
+  const row = snapRow(
+    top ? o.y + o.h * (1 - factor) : Infinity,
+    top ? Infinity : o.y + o.h * factor,
+    skip || sideHit
+  )
+  const target =
+    row === null ? factor + (left ? -offset : offset) / o.w : factor + (top ? -row : row) / o.h
+  const f = clamp(target, Math.min(1, 32 / o.w), limit)
+  if (f !== target) paper.classList.remove('snapRow', 'snapLeft', 'snapRight')
+  const w = o.w * f,
+    h = o.h * f,
+    x = left ? Math.max(0, o.x + o.w - w) : o.x,
+    y = top ? Math.max(0, o.y + o.h - h) : o.y
+  a.next = { ...o, x, y, w, h }
+  const node = nodes.get(o)
+  for (const [k, value] of Object.entries({ x, y, width: w, height: h })) node.setAttribute(k, value)
+  grow(x + w + 15, y + h)
+  showSelection(a.next)
+}
+
+function toLocal(e) {
+  const r = canvas.getBoundingClientRect()
+  return [
+    round(Math.max(0, (e.clientX - r.left) / scale)),
+    round(Math.max(0, (e.clientY - r.top) / scale)),
+  ]
+}
+function erase(e) {
+  let obj = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-ink]')?.obj
+  if (obj && obj.type !== 'img' && obj.type !== 'text') {
+    act.erased.add(obj)
+    nodes.get(obj).style.display = 'none'
+  }
+}
+function at(e) {
+  return e.target.obj || e.target.parentElement?.obj
+}
+function down(e) {
+  if (act || !doc || e.button === 2 || $('dialog').open) return
+  if ($('inlineText')) {
+    $('inlineText').finishEdit()
+    return
+  }
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  hide()
+  const [x, y] = toLocal(e),
+    obj = at(e)
+  let type = hand || e.pointerType === 'touch' || e.button === 1 ? 'hand' : tool
+  const corner = e.target.closest('[data-grip]')?.dataset.grip
+  const imageDrag =
+    obj?.type === 'img' && e.pointerType === 'mouse' && !e.altKey && !e.shiftKey && type === 'pen'
+  if (type !== 'hand' && (corner || imageDrag)) type = 'select'
+  if (type !== 'select' && type !== 'hand' && selection.size) {
+    selection.clear()
+    showSelection()
+  }
+  if (type === 'ruled') {
+    e.preventDefault()
+    const target = lineAt(y, obj)
+    textInput(target.x, target.y, target.original, true, { x, y })
+    return
+  }
+  if (type === 'text') {
+    e.preventDefault()
+    textInput(x, y, obj?.type === 'text' && !obj.ruled ? obj : null, false, { x, y })
+    return
+  }
+  canvas.setPointerCapture(e.pointerId)
+  act = { id: e.pointerId, type, x, y }
+  if (type === 'hand') {
+    Object.assign(act, { top: view.scrollTop, left: view.scrollLeft, cx: e.clientX, cy: e.clientY })
+    return
+  }
+  if (type === 'erase') {
+    if (prefs.eraser === 'partial') {
+      act.cut = cutInk(doc.items, nodes, prefs.eraseWidth)
+      act.cut.move(x, y)
+      return
+    }
+    act.erased = new Set()
+    erase(e)
+    return
+  }
+  if (type === 'select') {
+    const r = selection.size ? rect() : null
+    if (corner) {
+      act.corner = corner
+      act.type = 'scale'
+      act.obj = [...selection][0]
+      return
+    }
+    if (obj && !selection.has(obj)) {
+      if (!e.shiftKey) selection.clear()
+      selection.add(obj)
+    } else if (!obj && (!r || x < r.x - 5 || x > r.x + r.w + 5 || y < r.y - 5 || y > r.y + r.h + 5))
+      selection.clear()
+    showSelection()
+    if (selection.size) {
+      act.type = 'move'
+      act.r = rect()
+    }
+    return
+  }
+  if (e.shiftKey && type === 'pen') act.type = type = 'line'
+  const o = {
+    type,
+    x: 0,
+    y: 0,
+    w: 0,
+    h: 0,
+    size: type === 'mark' ? prefs.marker : prefs.width,
+    color: type === 'mark' ? prefs.mark : prefs.pen,
+    d: 'M' + x + ' ' + y + 'l.1 .1',
+  }
+  // A dark annotation on a light screenshot must stay dark in either theme.
+  if (obj?.type === 'img' && luma(rgb(o.color)) < 72) o.fixedInk = true
+  act.o = o
+  act.points = [[x, y]]
+  act.node = art(o)
+  canvas.append(act.node)
+}
+function move(e) {
+  if (!act || act.id !== e.pointerId) return
+  const a = act,
+    [x, y] = toLocal(e),
+    dx = x - a.x,
+    dy = y - a.y
+  if (a.type === 'hand') {
+    panTo(a.left + a.cx - e.clientX, a.top + a.cy - e.clientY)
+    return
+  }
+  grow(x + 12, y)
+  if (a.type === 'erase') {
+    if (a.cut) {
+      a.cut.move(x, y)
+      return
+    }
+    // Sample along fast sweeps so that narrow strokes cannot fall between pointer events.
+    const px = a.px ?? a.x,
+      py = a.py ?? a.y,
+      n = Math.min(300, Math.ceil(Math.hypot(x - px, y - py)))
+    const r = canvas.getBoundingClientRect()
+    for (let i = 1; i < n; i++)
+      erase({
+        clientX: r.left + (px + ((x - px) * i) / n) * scale,
+        clientY: r.top + (py + ((y - py) * i) / n) * scale,
+      })
+    a.px = x
+    a.py = y
+    erase(e)
+    return
+  }
+  if (a.type === 'select') {
+    $('outline')?.remove()
+    a.area = { x: Math.min(x, a.x), y: Math.min(y, a.y), w: Math.abs(dx), h: Math.abs(dy) }
+    outline(a.area)
+    return
+  }
+  if (a.type === 'move') {
+    if (!dx && !dy && !a.dx && !a.dy) return
+    a.dy = Math.max(-a.r.y, dy)
+    a.dx = Math.max(dx, -a.r.x)
+    if (selection.size === 1 && selection.values().next().value.type === 'img') {
+      const x = a.r.x + a.dx
+      a.dx = Math.max(-a.r.x, a.dx + snapImage(x, x + a.r.w, e.ctrlKey))
+      const y = a.r.y + a.dy
+      const offset = snapRow(y, y + a.r.h, e.ctrlKey)
+      if (offset !== null && y + offset >= 0) a.dy += offset
+    }
+    for (const o of selection) {
+      const n = nodes.get(o)
+      n.style.transform =
+        'translate(' + (a.dx + (o.d ? o.x : 0)) + 'px,' + (a.dy + (o.d ? o.y : 0)) + 'px)'
+    }
+    grow(a.r.x + a.r.w + a.dx + 12, a.r.y + a.r.h + a.dy)
+    showSelection({ ...a.r, x: a.r.x + a.dx, y: a.r.y + a.dy })
+    return
+  }
+  if (a.type === 'scale') {
+    if (dx || dy || a.next) resizeImage(a, dx, dy, e.ctrlKey)
+    return
+  }
+
+  if (a.type === 'line') {
+    a.points[1] = [x, y]
+    a.node.setAttribute('d', 'M' + a.x + ' ' + a.y + 'L' + x + ' ' + y)
+    return
+  }
+  const samples = e.getCoalescedEvents?.() || []
+  const box = canvas.getBoundingClientRect()
+  for (const item of samples.length ? samples : [e]) {
+    const pt = [
+        Math.max(0, (item.clientX - box.left) / scale),
+        Math.max(0, (item.clientY - box.top) / scale),
+      ],
+      last = a.points.at(-1)
+    if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.5) continue
+    a.points.push(pt)
+  }
+  if (a.type === 'pen' && prefs.holdShape) {
+    if (!a.anchor || Math.hypot(x - a.anchor[0], y - a.anchor[1]) * scale > 4) {
+      clearTimeout(a.timer)
+      a.anchor = [x, y]
+      a.shape = null
+      a.node.removeAttribute('transform')
+      a.timer = setTimeout(() => {
+        if (act !== a) return
+        a.shape = recognize(a.points, scale)
+        if (!a.shape) return
+        cancelAnimationFrame(a.frame)
+        a.frame = null
+        a.node.setAttribute('transform', 'translate(' + a.shape.x + ' ' + a.shape.y + ')')
+        a.node.setAttribute('d', a.shape.d)
+      }, 450)
+    }
+    if (a.shape) return
+  }
+  if (!a.frame)
+    a.frame = requestAnimationFrame(() => {
+      a.node.setAttribute('d', stroke(a.points, 0, 0, prefs.smoothing))
+      a.frame = null
+    })
+}
+
+export function finish() {
+  $('paper').classList.remove('aligning', 'snapLeft', 'snapRight', 'snapRow')
+  $('inlineText')?.finishEdit()
+  const a = act
+  if (!a) return
+  act = null
+  if (a.o) {
+    cancelAnimationFrame(a.frame)
+    clearTimeout(a.timer)
+    a.node.remove()
+    if (a.shape) {
+      commit([...doc.items, { ...a.o, ...a.shape }], true)
+      return
+    }
+    let x = Infinity,
+      y = Infinity,
+      u = 0,
+      v = 0
+    for (const [i, j] of a.points) {
+      x = Math.min(x, i)
+      y = Math.min(y, j)
+      u = Math.max(u, i)
+      v = Math.max(v, j)
+    }
+    commit(
+      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(a.points, x, y, prefs.smoothing) }],
+      true
+    )
+  } else if (a.cut?.cuts.size) commit(doc.items.flatMap((o) => a.cut.cuts.get(o) ?? [o]))
+  else if (a.erased?.size) commit(doc.items.filter((o) => !a.erased.has(o)))
+  else if (a.area) {
+    const r = a.area
+    selection = new Set(
+      doc.items.filter(
+        (o) => o.x + o.w >= r.x && o.x <= r.x + r.w && o.y + o.h >= r.y && o.y <= r.y + r.h
+      )
+    )
+    showSelection()
+  } else if (a.next || a.dx || a.dy) {
+    const next = new Set(),
+      list = doc.items.map((o) => {
+        if (!selection.has(o)) return o
+        const n = a.next || { ...o, x: o.x + a.dx, y: o.y + a.dy }
+        next.add(n)
+        return n
+      })
+    selection = next
+    commit(list)
+  } else if (a.type === 'move' || a.type === 'scale') showSelection()
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Alt') canvas.classList.add('annotate')
+})
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'Alt') canvas.classList.remove('annotate')
+})
+canvas.onpointerdown = down
+canvas.onpointermove = move
+canvas.onlostpointercapture =
+  canvas.onpointercancel =
+  canvas.onpointerup =
+    (e) => {
+      if (act?.id === e.pointerId) {
+        if (e.type === 'pointerup' && (act.o || act.cut || act.type === 'move' || act.type === 'scale'))
+          move(e)
+        finish()
+      }
+    }
+canvas.ondblclick = (e) => {
+  const o = at(e) || document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-ink]')?.obj
+  if (tool === 'select' && o?.type === 'text') {
+    const [x, y] = toLocal(e)
+    textInput(o.x, o.y, o, !!o.ruled, { x, y })
+  }
+}
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    hand = false
+    canvas.classList.remove('pan')
+  }
+})
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !$('dialog').open && !e.target.closest?.('input,textarea,#popup button')) {
+    hand = true
+    canvas.classList.add('pan')
+    e.preventDefault()
+  }
+})
+window.addEventListener('blur', () => {
+  hand = false
+  canvas.classList.remove('annotate', 'pan')
+  finish()
+})
+const textInset = 16
+
+function lineAt(y, obj) {
+  const { start, step } = ruling(doc.paper)
+  const left = LEFT + textInset
+  let base = start + Math.max(0, Math.round((y - start) / step)) * step
+  // A click just below a pasted exercise should land on the first clear line.
+  if (obj?.type !== 'img') {
+    for (const o of doc.items) {
+      if (o.type !== 'img' || o.x > left + WRITE || o.x + o.w <= left) continue
+      const bottom = o.y + o.h
+      if (y >= bottom && base - prefs.font < bottom && base >= o.y - step / 2)
+        base = start + Math.ceil((bottom + prefs.font - start) / step) * step
+    }
+  }
+  const original = obj?.ruled
+    ? obj
+    : doc.items.find((o) => {
+        if (!o.ruled || Math.abs(o.x - left) > 1) return false
+        const delta = base - o.y - o.baseline
+        return (
+          delta >= -0.5 &&
+          delta < o.h - o.baseline &&
+          Math.abs(delta - Math.round(delta / o.step) * o.step) < 0.5
+        )
+      })
+  return { x: left, y: base, step, original }
+}
+function textInput(x, y, original, ruled = !!original?.ruled, click) {
+  if ($('inlineText')) return
+  selection.clear()
+  showSelection()
+  const input = el('textarea'),
+    paper = $('paper'),
+    ctx = document.createElement('canvas').getContext('2d')
+  const old = nodes.get(original)
+  if (old) {
+    x = original.x
+    y = original.y
+    old.style.visibility = 'hidden'
+  }
+  const origin = doc
+  const metrics = ruled ? lineMetrics(input) : null
+  const { step, start } = ruled && original ? original : ruling(doc.paper)
+  const base = ruled && original ? original.y + original.baseline : y
+  let size = original?.size || prefs.font
+  input.dataset.inkColor = original?.color || prefs.pen
+  input.id = 'inlineText'
+  input.spellcheck = false
+  input.setAttribute('autocorrect', 'off')
+  input.setAttribute('aria-label', 'Page text')
+  input.wrap = ruled ? 'soft' : 'off'
+  if (ruled) {
+    input.className = 'ruledText'
+    input.rows = 1
+  } else input.placeholder = 'Type here…'
+  input.value = original?.text || ''
+  input.style.color = old?.getAttribute('fill') || inkColor(input.dataset.inkColor)
+  input.style.left = x * scale + 'px'
+  input.style.top = y * scale + 'px'
+  input.style.transform = 'scale(' + scale + ')'
+  paper.append(input)
+  updateStatus()
+  notify()
+  const sizes = segments(paper, { 18: '18', 22: '22', 28: '28', 36: '36', 48: '48' }, size, (k) => {
+    size = Number(k)
+    fit()
+  })
+  sizes.id = 'textSizes'
+  if (!document.body.classList.contains('focus')) $('path').insertBefore(sizes, $('pin'))
+  else if (ruled)
+    sizes.style.top =
+      Math.max(view.scrollTop - HEAD * scale + 6, (base - size) * scale - sizes.offsetHeight - 6) + 'px'
+  sizes.onpointerdown = (e) => e.preventDefault()
+  sizes.onmousedown = (e) => e.preventDefault()
+  sizes.style.left =
+    clamp(x * scale, view.scrollLeft + 4, view.scrollLeft + view.clientWidth - sizes.offsetWidth - 8) +
+    'px'
+  function fit() {
+    if (ruled) {
+      const baseline = metrics.configure(WRITE - textInset, size, step)
+      input.style.top = (base - baseline) * scale + 'px'
+      input.style.height = 'auto'
+      const height = Math.max(step, input.scrollHeight)
+      input.style.height = height + 2 + 'px'
+      grow(x + WRITE - textInset, base + height)
+      return
+    }
+    ctx.font = size + 'px Quattro, "Segoe UI", sans-serif'
+    input.style.fontSize = size + 'px'
+    const lines = input.value.split('\n')
+    const w = lines.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0),
+      h = lines.length * size * 1.4
+    input.style.width = Math.max(w + size, 6 * size) + 'px'
+    input.style.height = Math.ceil(h + 2) + 'px'
+    const top = y * scale - sizes.offsetHeight - 6
+    sizes.style.top = (top + HEAD * scale < view.scrollTop ? (y + h) * scale + 6 : top) + 'px'
+    grow(x + w + size, y + h + 10)
+    return { w, h }
+  }
+  function end(save) {
+    if (!input.isConnected) return
+    input.onblur = null
+    const box = fit()
+    const measured = ruled && save ? metrics.measure(input.value, step) : box
+    metrics?.remove()
+    input.remove()
+    updateStatus()
+    notify()
+    sizes.remove()
+    if (old) old.style.visibility = ''
+    if (!save || origin !== doc) return
+    const text = input.value
+    const color = input.dataset.inkColor
+    if (!text.trim()) {
+      if (original) commit(doc.items.filter((o) => o !== original))
+      return
+    }
+    if (original && original.text === text && original.size === size && color === original.color) return
+    const o = { ...original, type: 'text', x, y, ...measured, size, color, text }
+    if (ruled) {
+      o.ruled = true
+      o.step = step
+      o.start = start
+      o.baseline = Math.min(size, base)
+      o.y = base - o.baseline
+      o.h = o.baseline + (visualLines(o).length - 1) * step + size * 0.3
+    }
+    prefs.font = size
+    remember()
+    commit(original ? doc.items.map((i) => (i === original ? o : i)) : [...doc.items, o])
+    choose('select')
+  }
+  input.oninput = () => {
+    fit()
+    if (ruled) followCaret()
+  }
+  function followCaret() {
+    const { row, col } = metrics.caret(input.value, input.selectionEnd)
+    const y = (base + HEAD + row * step) * scale,
+      px = (x + col) * scale
+    if (y + size * scale * 0.4 > view.scrollTop + view.clientHeight)
+      view.scrollTop = y - view.clientHeight + step * scale + 24
+    else if (y - size * scale < view.scrollTop) view.scrollTop = Math.max(0, y - (size + step) * scale)
+    if (px > view.scrollLeft + view.clientWidth - 18) view.scrollLeft = px - view.clientWidth + 50
+    else if (px < view.scrollLeft + 12) view.scrollLeft = Math.max(0, px - LEFT * scale)
+  }
+  if (ruled)
+    input.onkeyup = (e) => {
+      if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') followCaret()
+    }
+  input.applyInk = (value) => {
+    input.dataset.inkColor = value
+    input.style.color = inkColor(value)
+    notify()
+  }
+  input.finishEdit = () => end(true)
+  input.onblur = (e) => {
+    if (e.relatedTarget?.closest('#colors,.colorMenu')) return
+    end(true)
+  }
+  input.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.key === 'Escape' && !$('popup').hidden) {
+      hide()
+      return
+    }
+    if (e.isComposing) return
+    const ctrl = e.ctrlKey || e.metaKey
+    if (e.key === 'Escape' || (ctrl && (e.key === 'Enter' || e.key.toLowerCase() === 's'))) {
+      e.preventDefault()
+      end(e.key !== 'Escape')
+    }
+  }
+  fit()
+  input.focus({ preventScroll: true })
+  let caret = input.value.length
+  if (original && click) {
+    const lines = visualLines(original)
+    const row = clamp(
+      Math.round((click.y - y - (ruled ? original.baseline : size)) / (ruled ? step : size * 1.4)),
+      0,
+      lines.length - 1
+    )
+    const span = old.children[row]
+    let pos = 0
+    for (let i = 0; i < row; i++) {
+      pos += lines[i].length
+      if (input.value[pos] === '\n') pos++
+    }
+    const index = span?.getCharNumAtPosition(new DOMPoint(click.x, click.y)) ?? -1
+    caret = pos + (index < 0 ? (click.x < x ? 0 : lines[row].length) : index)
+  }
+  input.setSelectionRange(caret, caret)
+  if (ruled) followCaret()
+}
+
+export async function addImage(file) {
+  if (!file || !doc) return
+  const origin = doc,
+    img = new Image(),
+    url = URL.createObjectURL(file)
+  try {
+    img.src = url
+    await img.decode()
+    if (img.naturalWidth * img.naturalHeight > 60000000) throw Error('Image too large.')
+    const c = el('canvas')
+    c.width = img.naturalWidth
+    c.height = img.naturalHeight
+    c.getContext('2d').drawImage(img, 0, 0)
+    const ext = file.type === 'image/jpeg' ? 'jpeg' : 'png'
+    const data = c.toDataURL('image/' + ext, 0.97).split(',')[1]
+    if (!data || data.length > 42000000) throw Error('Image exceeds 32 MB.')
+    if (origin !== doc || view.inert) throw Error('Page changed. Paste the image again.')
+    const images = new Set(doc.items.filter((o) => o.type === 'img').map((o) => o.file))
+    if ([...images].reduce((n, id) => n + assets[id].length, data.length) > 139810000)
+      throw Error('Images exceed 100 MB. Start another page.')
+    const y = Math.max(40, extent() + 32, view.scrollTop / scale - HEAD + 40),
+      // Always leave both upper corner handles in view, even with a narrow window.
+      w = Math.min(WRITE, Math.max(32, view.clientWidth / scale - 72)),
+      h = (w * c.height) / c.width
+    if (h > 50000) throw Error('Image is too tall.')
+    const x = view.scrollLeft / scale + LEFT
+    const o = { type: 'img', x, y, w, h, file: crypto.randomUUID() + '.' + ext }
+    assets[o.file] = data
+    selection.clear()
+    height = Math.max(height, y + h + 1400)
+    dimensions()
+    grow(x + w + 16, y + h)
+    commit([...doc.items, o])
+    if (tool !== 'select') choose('select')
+    selection.add(o)
+    showSelection()
+    if ((y + h + HEAD + 12) * scale > view.scrollTop + view.clientHeight)
+      view.scrollTop = (y + HEAD - 40) * scale
+    toast('Drag to move · Drag a corner to resize')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}

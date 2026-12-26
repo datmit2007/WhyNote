@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>WhyNote</title>
+    <link rel="stylesheet" href="themes.css" />
+    <link rel="stylesheet" href="layout.css" />
+    <link rel="stylesheet" href="panels.css" />
+  </head>
+  <body spellcheck="false" autocorrect="off">
+    <aside>
+      <header id="railTop"></header>
+      <div id="rail"></div>
+      <section id="explorer">
+        <div id="actions"></div>
+        <input id="search" hidden placeholder="Search pages…" autocomplete="off" />
+        <div id="tree"></div>
+        <footer>
+          <div id="brand">
+            <svg
+              viewBox="0 0 32 32"
+              width="23"
+              height="23"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="3" width="25" height="26" rx="4" />
+              <path d="M2 9h5 M2 16h5 M2 23h5" />
+              <path stroke-width="2.45" d="M10 10.5 13.1 21.5 17.1 13 21 21.5 24.5 10.5" /></svg
+            >WhyNote
+          </div>
+          <i></i>
+        </footer>
+      </section>
+      <div id="grip"></div>
+    </aside>
+    <main>
+      <header id="top">
+        <div id="tabs"></div>
+        <div id="drag"></div>
+        <div id="system"></div>
+      </header>
+      <div id="path">
+        <div id="crumb"></div>
+        <i></i>
+      </div>
+      <nav id="toolbar"></nav>
+      <section id="workspace">
+        <div id="viewport">
+          <div id="bounds">
+            <div id="pageHead">
+              <button id="pageTitle" aria-label="Rename page" data-tip="Rename page · F2"></button>
+              <time id="created"></time>
+            </div>
+            <div id="paper"><svg id="canvas" preserveAspectRatio="none"></svg></div>
+          </div>
+        </div>
+        <div
+          id="vertical"
+          class="track"
+          role="scrollbar"
+          aria-controls="viewport"
+          aria-orientation="vertical"
+          aria-label="Scroll vertically"
+          tabindex="0"
+          hidden
+        >
+          <div></div>
+        </div>
+        <div
+          id="horizontal"
+          class="track"
+          role="scrollbar"
+          aria-controls="viewport"
+          aria-orientation="horizontal"
+          aria-label="Scroll horizontally"
+          tabindex="0"
+          hidden
+        >
+          <div></div>
+        </div>
+        <div id="status"><span id="saveState">Opening…</span><span id="objectCount"></span></div>
+      </section>
+    </main>
+    <div id="popup" hidden></div>
+    <dialog id="dialog">
+      <header id="dialogTop"></header>
+      <div id="dialogBody"></div>
+      <footer id="buttons"></footer>
+    </dialog>
+    <div id="toast" hidden></div>
+    <input type="file" id="addImage" accept="image/*" hidden />
+    <input type="file" id="openPage" accept=".wnote" hidden />
+    <div id="print"></div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
