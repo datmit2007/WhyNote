@@ -1,12 +1,15 @@
 # WhyNote · Windows x64
 
-[Download the latest Windows Wi-Fi preview](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-preview.zip) while signed in to GitHub. Extract the entire ZIP to a writable folder and open **WhyNote.exe**. This preview uses .NET Framework 4.8 and WebView2. For an upgrade, close WhyNote and back up the existing folder. Copy the new executable, app/ui and app/lib into the existing folder. Keep Notes and app/workspace.json in place.
+[Download the latest Windows Wi-Fi preview](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-preview.zip) while signed in to GitHub. Extract the entire ZIP to a writable folder and open **WhyNote.exe**. This preview uses .NET Framework 4.8 and WebView2. For an upgrade, close WhyNote and back up the existing folder. Copy the new executable, app/ui and app/lib into the existing folder. Keep Notes, app/workspace.json and app/paired.dat (if present) in place.
 
-## Wi-Fi preview · Build 9
+## Wi-Fi preview · Build 10
 
-Open the desired Windows page and choose **Page options → Wi-Fi sync → Share this page**. On iPad choose **Page options → Wi-Fi sync → Scan QR code**, scan the private invitation and choose **Done** on Windows. Keep the linked page open on both devices. Writing also works offline. See [the test guide](shared/README.md) for limits and recovery.
+1. Update both devices to Build 10. On the same private Wi-Fi, open **Wi-Fi** beside the bookmark on Windows and choose **Show QR code**. On iPad choose **Wi-Fi → Scan QR code**. Keep the invitation private. Pairing by itself shares no pages.
+2. On either device, open the page you want, choose **Wi-Fi → Share…** and select **This page**, **This folder** (inside a folder) or **Entire notebook**. Review the scope and **Keep folder structure**, then choose **Start sync**. Open the received page from the sidebar. Folder and notebook shares also include new pages created there on the device that selected the scope.
+3. Both copies are editable. Switch tabs freely. **Saved** means the local file was written. **Synced** means the other device has caught up. Use **Manage sharing** to check other pages. **Pause sync** is temporary. **Stop syncing this page** keeps both local copies.
+4. Keep both apps running and WhyNote visible on iPad. Independent edits merge after reconnection. If the same object was changed differently, use **Review changes** on the indicated device. Keep a backup of important notes while testing this preview.
 
-Build 9 records saved uploads while the next Pencil stroke is in progress. After a missed reply, it recognizes a previously uploaded sequence of strokes and sends only the new ones.
+One Windows installation and one iPad can pair at a time. No account or internet connection is required to sync. See [testing and recovery](shared/README.md) for current limits.
 
 ## Writing
 

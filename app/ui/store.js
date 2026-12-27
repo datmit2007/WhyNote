@@ -163,6 +163,7 @@ export function relocate(from, to, folder) {
     return (folder ? id.startsWith(from + '/') : id === from) ? to + id.slice(from.length) : id
   }
   path = change(path)
+  window.dispatchEvent(new CustomEvent("notebookMove", { detail: { from, to, folder } }))
   prefs.current = path
   for (let key of ['tabs', 'stars']) prefs[key] = prefs[key].map(change)
   for (const key of ['positions', 'horizontal'])
@@ -184,6 +185,7 @@ export function unload() {
   assets = {}
 }
 export function dirty() {
+  window.dispatchEvent(new Event("notebookEdit"))
   changeTag = crypto.randomUUID()
   revision++
   clearTimeout(delay)

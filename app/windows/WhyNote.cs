@@ -264,7 +264,15 @@ class Window:Form {
                 case "stay":closing=false;break;
                 case "notes":case "exports":
                     Process.Start("explorer.exe","\""+(op=="notes"?library.Notes:library.Exports)+"\"");break;
+                case "lanName":result=Environment.MachineName;break;
+                case "lanForget":
+                    if(sharing!=null)sharing.Dispose();
+                    sharing=null;
+                    LanServer.Forget();
+                    break;
                 case "lanStart":
+                    bool restore=m.ContainsKey("restore") && (bool)m["restore"];
+                    if(restore && sharing!=null && sharing.Available){result=sharing.Invitation;break;}
                     if(sharing!=null)sharing.Dispose();
                     LanServer server=null;
                     server=await Task.Run(()=>new LanServer((request,text)=>{
@@ -272,7 +280,7 @@ class Window:Form {
                             if(!exiting && server==sharing)
                                 core.PostWebMessageAsJson(Library.Json().Serialize(new { @event="lan",request,text }));
                         }));
-                    }));
+                    },restore,m.ContainsKey("reverse")?(string)m["reverse"]:null));
                     sharing=server;
                     result=server.Invitation;
                     break;

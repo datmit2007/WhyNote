@@ -13,11 +13,15 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-// One foreground sharing session. Keys, invitation and request IDs expire on Stop.
+// One paired Windows library. Keep credentials out of Notes and the WebView preferences.
 sealed class LanServer : IDisposable {
     const int Limit = 16 * 1024 * 1024;
     readonly TcpListener listener;
-    readonly RSA key;
+    static readonly string DeviceFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app", "paired.dat");
+    public static void Forget() { File.Delete(DeviceFile); }
+    public bool Available {
+        get { return !stopped && Addresses().Contains(((IPEndPoint)listener.LocalEndpoint).Address); }
+    }
     readonly X509Certificate2 cert;
     readonly byte[] secret = new byte[16];
     readonly Action<string,string> dispatch;
@@ -33,29 +37,82 @@ sealed class LanServer : IDisposable {
             (b[0] == 172 && b[1] >= 16 && b[1] <= 31));
     }
 
-    public LanServer(Action<string,string> onRequest) {
-        dispatch = onRequest;
-        var address = NetworkInterface.GetAllNetworkInterfaces()
+    static IPAddress[] Addresses() {
+        return NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up &&
                 (n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
                  n.NetworkInterfaceType == NetworkInterfaceType.Ethernet))
             .OrderByDescending(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-            .Select(u => u.Address).FirstOrDefault(Private);
-        if (address == null) throw new IOException("Connect to a private Wi-Fi or Ethernet network first.");
-        key = new RSACng(2048);
-        var request = new CertificateRequest("CN=WhyNote", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        var now = DateTimeOffset.UtcNow;
-        // Schannel needs a key container for server credentials on .NET Framework.
-        using (var temporary = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(1)))
-            cert = new X509Certificate2(temporary.Export(X509ContentType.Pfx));
-        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(secret);
+            .Select(u => u.Address).Where(Private).ToArray();
+    }
+
+    public LanServer(Action<string,string> onRequest, bool restore, string reverse) {
+        dispatch = onRequest;
+        var address = Addresses().FirstOrDefault();
+        if (address == null) throw new IOException("Connect to private Wi-Fi or Ethernet first.");
+        int port = 0;
+        if (restore) {
+            if (!File.Exists(DeviceFile)) throw new IOException("Pair this Windows installation again.");
+            var bytes = ProtectedData.Unprotect(File.ReadAllBytes(DeviceFile), null, DataProtectionScope.CurrentUser);
+            using (var input = new BinaryReader(new MemoryStream(bytes))) {
+                port = input.ReadInt32();
+                secret = input.ReadBytes(16);
+                cert = new X509Certificate2(input.ReadBytes(bytes.Length - 20));
+            }
+        } else {
+            using (var key = new RSACng(2048)) {
+                var request = new CertificateRequest("CN=WhyNote", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                var now = DateTimeOffset.UtcNow;
+                using (var temporary = request.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(5))) {
+                    var pfx = temporary.Export(X509ContentType.Pfx);
+                    cert = new X509Certificate2(pfx);
+                    if (reverse == null) {
+                        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(secret);
+                    } else {
+                        secret = Convert.FromBase64String(reverse.Substring(reverse.IndexOf('/')+1));
+                        if (secret.Length != 16) throw new IOException("Invalid invitation.");
+                    }
+                    var data = BitConverter.GetBytes(0).Concat(secret).Concat(pfx).ToArray();
+                    // Persist the port only after the listener has successfully bound.
+                    SaveCredentials = n => {
+                        Array.Copy(BitConverter.GetBytes(n), data, 4);
+                        File.WriteAllBytes(DeviceFile, ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser));
+                    };
+                }
+            }
+        }
         byte[] pin;
         using (var sha = SHA256.Create()) pin = sha.ComputeHash(cert.RawData);
-        listener = new TcpListener(address, 0);
-        listener.Start(4);
-        Invitation = listener.LocalEndpoint.ToString() + "/" + Convert.ToBase64String(pin.Concat(secret).ToArray());
-        Task.Run((Action)Listen);
+        listener = new TcpListener(address, port);
+        try {
+            listener.Start(4);
+            var end = (IPEndPoint)listener.LocalEndpoint;
+            if (SaveCredentials != null) { SaveCredentials(end.Port); SaveCredentials = null; }
+            Invitation = end.ToString() + "/" + Convert.ToBase64String(pin.Concat(secret).ToArray());
+            if (reverse != null) RespondToTablet(reverse, end, pin);
+            Task.Run((Action)Listen);
+        } catch { Dispose(); throw; }
+    }
+    Action<int> SaveCredentials;
+
+    // Only public endpoint and certificate pin cross the invitation channel.
+    // Both sides already have the one-time QR secret.
+    void RespondToTablet(string code, IPEndPoint end, byte[] pin) {
+        string[] endpoint = code.Split('/')[0].Split(':');
+        IPAddress address;
+        int port;
+        if (endpoint.Length != 2 || !IPAddress.TryParse(endpoint[0],out address) || !Private(address)
+            || !int.TryParse(endpoint[1],out port) || port < 1024 || port > 65535)
+            throw new IOException("Check the invitation on iPad.");
+        using (var client = new TcpClient()) {
+            if (!client.ConnectAsync(address,port).Wait(4500)) throw new IOException("iPad did not respond.");
+            byte[] message = end.Address.GetAddressBytes().Concat(BitConverter.GetBytes(IPAddress.HostToNetworkOrder((short)end.Port))).Concat(pin).ToArray();
+            using (var mac = new HMACSHA256(secret)) {
+                byte[] packet = message.Concat(mac.ComputeHash(message)).ToArray();
+                client.GetStream().Write(packet,0,packet.Length);
+            }
+        }
     }
 
     void Listen() {
@@ -122,6 +179,6 @@ sealed class LanServer : IDisposable {
         listener.Stop();
         foreach (var reply in pending.Values) reply.TrySetCanceled();
         cert.Dispose();
-        key.Dispose();
+
     }
 }

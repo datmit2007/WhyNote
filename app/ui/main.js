@@ -32,7 +32,8 @@ import {
 import { tools, settings, focus, appearance } from './tools.js'
 import { exportDialog } from './pdf.js'
 import { example } from './sample.js'
-import { wifi } from './wifi.js'
+import { wifi, setupWifi, markPage, scope } from './wifi.js'
+import { settled } from './syncFiles.js'
 import { copySelection, pasteSelection } from './clipboard.js'
 
 let starred = false,
@@ -107,6 +108,7 @@ function tree(draft) {
             [
               ['New page', () => newPage(f), 'FilePlus'],
               ['New subfolder', () => newFolder(f), 'FolderPlus'],
+              ...(prefs.wifi?.peer ? [['Share this folder…', () => scope(f), 'Wifi']] : []),
               ['Rename', () => rename(f, true, row.querySelector('span')), 'SquarePen'],
               ...(![...library.folders, ...library.pages].some((p) => p.startsWith(f + '/'))
                 ? [['Delete empty folder', () => remove(f, true), 'Trash2']]
@@ -138,7 +140,9 @@ function tree(draft) {
       const row = el('div', 'row page' + (id === path ? ' sel' : ''))
       row.append(el('span', '', flat ? id : title(id)))
       row.dataset.tip = id
-      row.onclick = () => go(id)
+      row.dataset.note = id
+      markPage(row)
+      pageTap(row, id)
       if (prefs.stars.includes(id)) row.append(icon('Bookmark', 13))
       row.oncontextmenu = (e) => pageMenu(row, id, e)
       node.append(row)
@@ -147,6 +151,26 @@ function tree(draft) {
   branch(root, '')
   if (!root.children.length)
     root.append(el('small', 'caption', flat ? 'No matching pages.' : 'Choose + to create a page.'))
+}
+// WebKit can consume the first tap revealing hover-only controls. Use
+// the original row and a short tap, leaving scroll and long press alone.
+function pageTap(row, id) {
+  row.onclick = () => { if (row.isConnected) go(id) }
+  if (!isIPad) return
+  let start
+  row.onpointerdown = e => {
+    start = e.isPrimary && e.pointerType === 'touch' && !e.target.closest('input,button')
+      ? { x: e.clientX, y: e.clientY, t: e.timeStamp, id: e.pointerId } : null
+  }
+  row.onpointercancel = () => { start = null }
+  row.onpointerup = e => {
+    const first = start
+    start = null
+    if (!first || e.pointerId !== first.id || e.timeStamp - first.t > 450 ||
+        Math.hypot(e.clientX - first.x, e.clientY - first.y) > 9) return
+    e.preventDefault()
+    go(id)
+  }
 }
 function renderNav() {
   tree()
@@ -158,16 +182,14 @@ function renderNav() {
     const t = el('div', 'tab' + (path === id ? ' sel' : ''))
     t.dataset.tip = id
     t.append(el('span', '', title(id)))
-    t.onclick = () => {
-      if (path !== id) go(id)
-    }
+    pageTap(t, id)
     t.onmousedown = (e) => {
       if (e.button === 1 && !e.target.closest('input')) {
         e.preventDefault()
         closeTab(id)
       }
     }
-    t.ondblclick = () => rename(id, false, t.querySelector('span'))
+    if (!isIPad) t.ondblclick = () => rename(id, false, t.querySelector('span'))
     t.oncontextmenu = (e) => pageMenu(t, id, e)
     button(
       t,
@@ -195,6 +217,7 @@ function renderNav() {
   $('pageTitle').textContent = title(path)
 }
 async function go(id, direction = 0) {
+  await settled()
   if (pendingRename) await pendingRename
   if (switching || busy() || !exists(id)) return
   nextFolder = undefined
@@ -270,6 +293,7 @@ async function createEntry(id, folder) {
 }
 
 async function move(id, to, folder = false) {
+  await settled()
   if (to === id) return
   await flush()
   await host('move', { path: id, to, folder })
@@ -355,11 +379,15 @@ function remove(id, folder = false) {
       folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad ? 'Recently Deleted?' : 'the Recycle Bin?')
     )
   )
+  if (!folder && prefs.wifi?.links.some(l => l.path === id))
+    body.append(el('p', '', 'Sync will stop for this page. The other device keeps its copy.'))
   submit(
     'Delete',
     async () => {
       await flush()
+      await settled()
       await host('trash', { path: id, folder })
+      window.dispatchEvent(new CustomEvent('notebookTrash', { detail: id }))
       if (folder) {
         await scan()
         tree()
@@ -408,7 +436,8 @@ function pageMenu(b, id, pos) {
         ? [
             [
               'Wi-Fi sync…',
-              () => wifi(go, () => switching || !!pendingRename),
+              () => wifi(),
+              'Wifi',
             ],
             [
               'Save a copy',
@@ -495,6 +524,7 @@ function browse() {
     const remove = add('path', 'removeSelection', 'Delete selection', 'Trash2', removeSelection)
     remove.hidden = true
   }
+  add('path', 'wifi', 'Wi-Fi sync', 'Wifi', () => wifi())
   add('path', 'pin', 'Bookmark page', 'Bookmark', () => star(path))
   add('path', 'more', 'Page options', 'EllipsisVertical', () => pageMenu($('more'), path))
   $('search').oninput = tree
@@ -704,6 +734,10 @@ async function start() {
     toast('Could not open ' + first + ' · ' + e.message)
   }
   await host('ready')
+  setupWifi({
+    open: go, refresh: renderNav,
+    blocked: () => switching || !!pendingRename || !!creating,
+  })
 }
 start().catch((e) => {
   console.error(e)

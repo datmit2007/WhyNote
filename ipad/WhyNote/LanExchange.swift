@@ -12,7 +12,7 @@ final class LanExchange {
     private let packet: Data
     private var reply: ((Any?, String?) -> Void)?
 
-    init(invite: String, text: String) throws {
+    init(invite: String, text: String, computer: String? = nil) throws {
         let parts = invite.split(separator: "/", maxSplits: 1)
         let address = parts.first?.split(separator: ":") ?? []
         guard parts.count == 2, address.count == 2,
@@ -35,7 +35,11 @@ final class LanExchange {
             let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
             complete(Data(digest) == pin)
         }, queue)
-        connection = NWConnection(host: .ipv4(ip), port: port, using: NWParameters(tls: tls))
+        var target = NWEndpoint.Host.ipv4(ip)
+        if let computer, computer.range(of: "^[a-zA-Z0-9-]{1,63}$", options: .regularExpression) != nil {
+            target = NWEndpoint.Host(computer + ".local")
+        }
+        connection = NWConnection(host: target, port: port, using: NWParameters(tls: tls))
         let header = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
         packet = Data(code.suffix(16)) + header + body
     }
@@ -49,10 +53,14 @@ final class LanExchange {
 
     func run(_ result: @escaping (Any?, String?) -> Void) {
         reply = result
-        queue.asyncAfter(deadline: .now() + 24) { [weak self] in self?.finish(nil) }
+        queue.asyncAfter(deadline: .now() + 16) { [weak self] in self?.finish(nil) }
         connection.stateUpdateHandler = { [self] state in
             switch state {
             case .failed, .cancelled: finish(nil)
+            case .waiting:
+                queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+                    if let self, case .waiting = self.connection.state { self.finish(nil) }
+                }
             case .ready:
                 connection.send(content: packet, completion: .contentProcessed { error in
                     if error != nil { self.finish(nil); return }
@@ -97,5 +105,109 @@ final class LanExchange {
         }
         if !FileManager.default.fileExists(atPath: url.path) { return "" }
         return try String(contentsOf: url, encoding: .utf8)
+    }
+}
+
+enum PairingKey {
+    static func value(_ update: String? = nil) throws -> String {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: Bundle.main.bundleIdentifier! + ".wifi",
+                                    kSecAttrAccount as String: "Windows"]
+        if let update {
+            let attrs: [String: Any] = [
+                kSecValueData as String: Data(update.utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            ]
+            var status = update.isEmpty ? SecItemDelete(query as CFDictionary)
+                : SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+            if status == errSecItemNotFound {
+                if update.isEmpty { return "" }
+                query.merge(attrs) { _, new in new }
+                status = SecItemAdd(query as CFDictionary, nil)
+            }
+            guard status == errSecSuccess else { throw LanExchange.Failure.invalid }
+            return ""
+        }
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return "" }
+        guard status == errSecSuccess, let data = result as? Data else { throw LanExchange.Failure.invalid }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// A short-lived invitation from iPad. Only accept an endpoint signed by
+/// the Windows user who entered the displayed key.
+final class TabletInvitation {
+    private let listener: NWListener
+    private let key: Data
+    private var finished = false
+
+    init() throws {
+        listener = try NWListener(using: .tcp)
+        key = SymmetricKey(size: .init(bitCount: 128)).withUnsafeBytes { Data($0) }
+    }
+
+    func cancel() {
+        finished = true
+        listener.cancel()
+    }
+
+    func show(_ reply: @escaping (Any?, String?) -> Void, receive: @escaping (String) -> Void) {
+        var displayed = false
+        listener.stateUpdateHandler = { [weak self] state in
+            guard let self, !displayed else { return }
+            switch state {
+            case .ready:
+                displayed = true
+                if let ip = Self.address(), let port = listener.port {
+                    reply("\(ip):\(port.rawValue)/" + key.base64EncodedString(), nil)
+                } else {
+                    cancel()
+                    reply(nil, "Connect to Wi-Fi first.")
+                }
+            case .failed, .cancelled:
+                displayed = true
+                reply(nil, "Could not start pairing.")
+            default: break
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            connection.start(queue: .main)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { connection.cancel() }
+            connection.receive(minimumIncompleteLength: 70, maximumLength: 70) { [weak self] data, _, _, _ in
+                defer { connection.cancel() }
+                guard let self, !finished, let data, data.count == 70,
+                      HMAC<SHA256>.isValidAuthenticationCode(data.suffix(32), authenticating: data.prefix(38),
+                                                             using: SymmetricKey(data: key)) else { return }
+                let ip = data.prefix(4).map(String.init).joined(separator: ".")
+                let port = Int(data[4]) * 256 + Int(data[5])
+                let code = "\(ip):\(port)/" + (Data(data[6..<38]) + key).base64EncodedString()
+                guard (try? LanExchange(invite: code, text: "{}")) != nil else { return }
+                cancel()
+                receive(code)
+            }
+        }
+        listener.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.cancel() }
+    }
+
+    static func address() -> String? {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return nil }
+        defer { freeifaddrs(first) }
+        var node = first
+        while let current = node {
+            let item = current.pointee
+            node = item.ifa_next
+            guard String(cString: item.ifa_name) == "en0", let addr = item.ifa_addr,
+                  addr.pointee.sa_family == AF_INET else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                return String(cString: host)
+            }
+        }
+        return nil
     }
 }

@@ -4,6 +4,7 @@ import WebKit
 import WhyNoteFiles
 
 final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+    private var tabletInvite: TabletInvitation?
     private var scanReply: ((Any?, String?) -> Void)?
     private var editor: WKWebView!
     private var notebook: Notebook!
@@ -201,10 +202,26 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
                     do { try scanner.startScanning() }
                     catch { self.endScan(nil, "Allow camera access or paste an invitation.") }
                 }
+            case "lanName":
+                replyHandler(UIDevice.current.name, nil)
+            case "lanRemember":
+                background { try PairingKey.value(args["invite"] as? String) }
+            case "lanOffer":
+                tabletInvite?.cancel()
+                let offer = try TabletInvitation()
+                tabletInvite = offer
+                offer.show(replyHandler) { [weak self] invitation in
+                    self?.editor.callAsyncJavaScript("window.whyNoteJoin?.(invitation)",
+                        arguments: ["invitation": invitation], in: nil, in: .page, completionHandler: nil)
+                }
+            case "lanCancel":
+                tabletInvite?.cancel()
+                tabletInvite = nil
+                replyHandler(true, nil)
             case "lanExchange":
                 guard let code = args["invite"] as? String, let text = args["text"] as? String
                 else { throw EditorError("Missing invitation.") }
-                try LanExchange(invite: code, text: text).run(replyHandler)
+                try LanExchange(invite: code, text: text, computer: args["computer"] as? String).run(replyHandler)
             case "lanCheckpoint":
                 guard let id = args["page"] as? String else { throw EditorError("Missing page.") }
                 background { try LanExchange.checkpoint(id, write: args["text"] as? String) }

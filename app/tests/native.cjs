@@ -22,7 +22,7 @@ execFileSync(
     '/target:exe',
     '/main:WindowChecks',
     '/out:' + exe,
-    '/reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,System.IO.Compression.dll,Microsoft.VisualBasic.dll',
+    '/reference:System.Security.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,System.IO.Compression.dll,Microsoft.VisualBasic.dll',
     '/reference:Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll',
     path.join(app, 'windows/Library.cs'),
     path.join(app, 'windows/LanServer.cs'),
