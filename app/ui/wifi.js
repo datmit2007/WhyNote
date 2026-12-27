@@ -343,7 +343,7 @@ function review() {
 function preferences() {
   const cfg = settings()
   const { body } = modal('Sync settings')
-  toggle(body, 'Reconnect automatically', cfg.auto, value => { cfg.auto = value; changed() })
+  toggle(body, 'Reconnect when WhyNote opens', cfg.auto, value => { cfg.auto = value; changed() })
   toggle(body, 'Keep folder structure by default', cfg.keep, value => { cfg.keep = value; changed() })
   if (!cfg.peer) return
   body.append(el('p', '', 'Paired with ' + cfg.name + '. To pair again from scratch, forget the pairing on both devices.'))

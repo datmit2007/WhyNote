@@ -157,6 +157,9 @@ export async function load(id) {
   error = null
   storedFiles = new Set(Object.keys(assets))
   status('Saved')
+  // The connection may be paused or offline, so a heartbeat cannot refresh
+  // the status badge for a newly selected tab.
+  window.dispatchEvent(new Event('wifiState'))
 }
 export function relocate(from, to, folder) {
   function change(id) {
