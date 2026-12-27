@@ -1,0 +1,453 @@
+import { host, isIPad, toast } from './ui.js'
+import * as store from './store.js'
+import { equal } from './sync.js'
+import { respond, reconcile, push, media, combine } from './exchange.js'
+import { chooseName, plan, scopePages, summary, unlink } from './links.js'
+import {
+  settings, byID, changed, snapshot, check, retry, fileTask, sharePage, receivePage, write,
+  history, checkpoint, renameLinked, ensureFolder, folders, backup, initFiles,
+} from './syncFiles.js'
+
+export const state = {
+  phase: 'idle', last: 0, issues: new Map(), busy: new Set(), remotePaused: false,
+}
+let invite, name, lastContact = 0, next = 0, running = false, generation = 0
+let serving = false, reconnectAt = 0, failCount = 0
+const pending = new Map()
+function signal() { window.dispatchEvent(new Event('wifiState')) }
+function phase(value) {
+  if (value === state.phase) return
+  const old = state.phase
+  state.phase = value
+  if (value === 'online' && ['offline', 'retrying', 'waiting'].includes(old))
+    toast(settings().name + ' connected')
+  if (value === 'offline' || (old === 'online' && value === 'disconnected'))
+    toast((settings().name || 'Device') + ' disconnected. Changes stay on this device.')
+  signal()
+}
+function contact() {
+  state.reason = null
+  lastContact = Date.now()
+  failCount = 0
+  phase('online')
+}
+function wire(op, args = {}) {
+  return { op, version: 2, device: settings().self, name, ...args }
+}
+function checkDevice(message) {
+  if (message.version !== 2 || !message.device || typeof message.device !== 'string')
+    throw Error('Update WhyNote on both devices.')
+  const cfg = settings()
+  if (cfg.peer && cfg.peer !== message.device) throw Error('Forget the previous device before pairing.')
+  if (!cfg.peer) {
+    cfg.peer = message.device
+    cfg.name = String(message.name || 'WhyNote').slice(0, 64)
+    cfg.disconnected = false
+    changed()
+  }
+}
+async function send(op, args = {}) {
+  const current = generation
+  const text = JSON.stringify(wire(op, args))
+  if (new TextEncoder().encode(text).length > 16777216) throw Error('Update exceeds the 16 MB transfer limit.')
+  let raw
+  try {
+    raw = await host('lanExchange', {
+      invite, text, ...(failCount % 3 === 2 ? { computer: settings().name } : {}),
+    })
+  } catch {
+    failCount++
+    throw Object.assign(Error('Check Wi-Fi and Local Network access.'), { offline: true })
+  }
+  if (current !== generation) throw retry
+  const result = JSON.parse(raw)
+  if (result.error) throw Error(op === 'pair' ? 'Update both devices and create a new invitation.' : result.error)
+  if (result.retry) throw retry
+  if (result.disconnected) { phase('disconnected'); throw retry }
+  if (op !== 'bye' && op !== 'pair') contact()
+  return result
+}
+
+export function paused() { return settings().paused || state.remotePaused }
+function manifest() {
+  const cfg = settings()
+  if (cfg.paused || cfg.disconnected) return { paused: cfg.paused, disconnected: cfg.disconnected }
+  return {
+    links: summary(cfg), removed: cfg.removed, folders: folders(),
+    // A name collision can block an incoming page before it has a link.
+    problems: [...state.issues.keys()],
+  }
+}
+function readManifest(message) {
+  const cfg = settings()
+  state.remotePaused = !!message.paused
+  if (paused() || !Array.isArray(message.links)) return signal()
+  for (const l of [...cfg.links]) if (message.removed.includes(l.key)) {
+    unlink(cfg, l)
+    pending.delete(l.id)
+    changed()
+  }
+  for (const [id, issue] of state.issues)
+    if (message.removed.includes(issue.peer.key)) state.issues.delete(id)
+  const problems = new Set(message.problems)
+  for (const l of cfg.links) l.remoteIssue = problems.has(l.id)
+  for (const peer of message.links) {
+    const l = byID(peer.id)
+    if (!l || cfg.removed.includes(peer.key)) continue
+    l.remoteIssue ||= peer.problem
+    if (!isIPad && peer.dirty) l.synced = null
+    if (!isIPad && peer.ack === l.tag && !peer.dirty && l.synced !== l.tag) {
+      l.synced = l.tag
+      l.last = state.last = Date.now()
+    }
+  }
+  signal()
+}
+async function fillFolders(list) {
+  const missing = list?.filter(f => !store.library.folders.includes(f)) || []
+  if (!missing.length) return
+  await fileTask(async () => {
+    for (const f of missing.slice(0, 20)) await ensureFolder(f)
+    window.dispatchEvent(new Event('foldersUpdated'))
+  })
+}
+function problem(peer, error) {
+  if (error === retry) return
+  if (error.offline) throw error
+  const l = byID(peer.id)
+  if (l) l.problem = error.message
+  state.issues.set(peer.id, { peer, message: error.message })
+  changed()
+}
+export function skip(selection) {
+  const cfg = settings()
+  for (const peer of Array.isArray(selection) ? selection : [selection]) {
+    const l = byID(peer.id)
+    if (l) unlink(cfg, l)
+    if (!cfg.removed.includes(peer.key)) cfg.removed.push(peer.key)
+    pending.delete(peer.id)
+    state.issues.delete(peer.id)
+  }
+  next = 0
+  changed()
+}
+const duplicates = new Set()
+export async function resolve(peer, action) {
+  if (action === 'both') duplicates.add(peer.key)
+  const l = byID(peer.id)
+  if (l) {
+    if (action === 'local' || action === 'other') {
+      const tag = l.tag
+      const path = await fileTask(() => backup(l))
+      toast('Recovery copy saved as ' + store.title(path))
+      // Windows is authoritative only when explicitly chosen by the user.
+      l.winner = (action === 'local') === isIPad ? 'pad' : 'pc'
+      l.backedUp = tag
+    }
+    delete l.problem
+    l.synced = null
+    l.ack = null
+    pending.delete(l.id)
+  }
+  state.issues.delete(peer.id)
+  changed()
+  now()
+}
+
+// Windows handles only explicitly linked IDs. No remote filesystem operations
+// accept an arbitrary local path or a request to delete a notebook.
+async function serve(message) {
+  const cfg = settings()
+  if (cfg.disconnected) return { disconnected: true }
+  if (state.selecting) throw retry
+  if (message.op === 'pair') {
+    if (state.phase !== 'pairing' && !cfg.peer) throw Error('Open pairing on Windows.')
+    checkDevice(message)
+    contact()
+    return wire('paired')
+  }
+  if (!cfg.peer || cfg.peer !== message.device || message.version !== 2)
+    throw Error('Pair these devices again.')
+  if (message.op === 'bye') {
+    phase('disconnected')
+    return { ok: true }
+  }
+  contact()
+  if (message.op === 'hello') {
+    readManifest(message)
+    if (!paused()) await fillFolders(message.folders)
+    return wire('hello', manifest())
+  }
+  if (paused() || serving) throw retry
+  serving = true
+  const m = message.peer
+  try {
+    if (message.op === 'backup') {
+      const l = byID(message.page)
+      if (!l || l.key !== message.key || l.tag !== message.tag) throw retry
+      await fileTask(() => backup(l))
+      return { ok: true }
+    }
+    if (message.op === 'offer') {
+      if (byID(m.id) || cfg.removed.includes(m.key) || state.issues.has(m.id)) throw retry
+      try {
+        const existed = store.library.pages.length
+        const l = await fileTask(() => receivePage(m, message.data, duplicates.has(m.key)))
+        return { tag: l.tag, created: store.library.pages.length > existed }
+      } catch (e) { problem(m, e); throw retry }
+    }
+    const l = byID(message.page)
+    if (!l || l.problem || !message.key || cfg.removed.includes(message.key)) throw retry
+    if (l.key !== message.key) {
+      // Simultaneous independent shares of one UUID use the same link key.
+      if (message.key !== [l.key, message.key].sort()[0]) throw retry
+      l.key = message.key
+      changed()
+    }
+    return await fileTask(async () => {
+      if (message.op === 'rename') {
+        check(l, message.tag)
+        await renameLinked(l, message.path)
+        return { tag: l.tag }
+      }
+      const current = await snapshot(l)
+      const result = respond(current, message)
+      if (message.op !== 'put' || result.retry) return result
+      const tag = await write(l, result, current.tag)
+      return { tag }
+    })
+  } finally { serving = false }
+}
+if (!isIPad) window.chrome?.webview?.addEventListener('message', async ({ data }) => {
+  if (data.event !== 'lan') return
+  let result
+  try { result = await serve(JSON.parse(data.text)) }
+  catch (e) { result = e === retry ? { retry: true } : { error: e.message } }
+  await host('lanReply', { request: data.request, text: JSON.stringify(result) })
+})
+
+// Persist the accepted version even during a new Pencil stroke. Only an
+// incoming edit needs the editor idle. Never replay an upload over new ink.
+async function accept(l) {
+  const { common, sent, files, tag, local, name } = pending.get(l.id)
+  let synced = local
+  if (!equal(common, sent)) {
+    await fileTask(async () => {
+      const current = await snapshot(l)
+      const next = local === current.tag ? common : reconcile(sent, common, current.doc)
+      const stored = equal(next, current.doc) ? current.tag :
+        await write(l, { doc: structuredClone(next), assets: combine(files, current.assets) }, current.tag)
+      synced = equal(common, next) ? stored : null
+    })
+  }
+  if (byID(l.id) !== l) return
+  await checkpoint(l, common, name)
+  pending.delete(l.id)
+  l.ack = tag
+  l.synced = synced
+  l.last = state.last = Date.now()
+  delete l.winner
+  delete l.backedUp
+  changed()
+}
+
+async function syncPage(l, peer) {
+  if (l && pending.has(l.id)) return accept(l)
+  if (!peer) {
+    const data = await fileTask(() => snapshot(l))
+    const offer = summary({ links: [l] })[0]
+    // The PC may receive this page while a later stroke is in progress.
+    const files = media(data.doc, data.assets)
+    const ack = await send('offer', { peer: offer, data: { doc: data.doc, assets: files } })
+    // A relink can point to an existing PC copy edited independently since
+    // disconnect. Keep its old common base until the next three-way merge.
+    if (!ack.created || byID(l.id) !== l) return
+    pending.set(l.id, { common: data.doc, sent: data.doc, files, tag: ack.tag, local: data.tag, name: offer.name })
+    return accept(l)
+  }
+  if (!l) {
+    const data = await send('get', { page: peer.id, key: peer.key })
+    if (settings().removed.includes(peer.key) || paused()) return
+    await fileTask(() => receivePage(peer, data, duplicates.has(peer.key)))
+    return
+  }
+  if (l.key !== peer.key) {
+    l.key = [l.key, peer.key].sort()[0]
+    changed()
+  }
+  const args = { page: l.id, key: l.key }
+  const info = await history(l.id)
+  const current = await fileTask(() => snapshot(l))
+  const pc = await send('get', { ...args, known: Object.keys(current.assets) })
+  if (pc.tag !== peer.tag || l.tag !== current.tag || paused() || byID(l.id) !== l) throw retry
+  const files = combine(current.assets, pc.assets)
+  store.validate({ doc: pc.doc, assets: files })
+  if (pc.doc.id !== l.id) throw Error('Page identity changed.')
+  let tag = pc.tag
+  const sent = current.doc
+  const base = info?.base
+  if (!base && !l.winner && !equal(pc.doc, sent)) throw Error('These copies have no common revision.')
+  if (l.winner === 'pc' && current.tag !== l.backedUp)
+    throw Error('Conflicting changes. The iPad copy changed after recovery. Choose again.')
+  const common = l.winner === 'pad' ? sent : l.winner === 'pc' ? pc.doc :
+    base ? reconcile(base, pc.doc, sent) : sent
+  store.validate({ doc: common, assets: files })
+  const name = l.winner === 'pad' ? current.name : l.winner === 'pc' ? pc.name :
+    chooseName(info?.name || pc.name, pc.name, current.name)
+  if (name !== current.name) await fileTask(() => renameLinked(l, name))
+  if (name !== pc.name) {
+    const result = await send('rename', { ...args, tag, path: name })
+    tag = result.tag
+  }
+  if (l.winner === 'pad') await send('backup', { ...args, tag })
+  const update = push(pc.doc, common, files, tag)
+  if (update) {
+    const ack = await send('put', { ...update, key: l.key })
+    tag = ack.tag
+  }
+  if (byID(l.id) !== l) return
+  pending.set(l.id, { common, sent, files, tag, local: current.tag, name })
+  return accept(l)
+}
+
+async function round() {
+  const cfg = settings()
+  const remote = await send('hello', manifest())
+  checkDevice(remote)
+  readManifest(remote)
+  if (paused() || state.selecting) return
+  await fillFolders(remote.folders)
+  const offered = remote.links.filter(o => !cfg.removed.includes(o.key))
+  const tasks = plan(cfg.links, offered, store.path)
+    .filter(({ link, peer }) => !link?.remoteIssue && !state.issues.has((link || peer).id))
+  for (const { link, peer } of tasks.slice(0, 6)) {
+    if (paused() || cfg.disconnected || state.selecting || currentAge() > 4500) break
+    const id = (link || peer).id
+    if (state.issues.has(id)) continue
+    state.busy.add(id)
+    try { await syncPage(link, peer) }
+    catch (e) { problem(peer || link, e) }
+    finally { state.busy.delete(id); signal() }
+  }
+}
+
+function currentAge() { return Date.now() - lastContact }
+export function now() {
+  next = 0
+  for (const l of settings().links) l.synced = null
+  signal()
+}
+async function maintain() {
+  const cfg = settings()
+  if (!cfg.peer || cfg.disconnected || state.selecting || (document.hidden && isIPad)) return
+  if (state.phase === 'online' && currentAge() > 5200) phase('retrying')
+  if (state.phase === 'retrying' && Date.now() - reconnectAt > 9500 && currentAge() > 9500)
+    phase('offline')
+  if (running || Date.now() < next) return
+  running = true
+  const version = generation
+  try {
+    if (!paused()) {
+      const paths = scopePages(cfg, store.library.pages)
+      for (const path of paths.slice(0, 5)) {
+        const rule = cfg.rules.find(r => !r.root || path.startsWith(r.root + '/'))
+        if (!rule || cfg.disconnected || paused() || version !== generation) break
+        try { await fileTask(() => sharePage(path, rule.keep)) }
+        catch (e) {
+          // Keep the heartbeat and other pages moving while one file is busy.
+          if (e === retry) continue
+          cfg.exclude.push(path)
+          changed()
+          toast('Could not share ' + store.title(path) + '. ' + e.message)
+        }
+      }
+    }
+    if (isIPad) {
+      if (!invite) invite = await host('lanRemember')
+      if (!invite) throw Error('Pair this iPad again.')
+      await round()
+    } else if (state.phase !== 'online') {
+      invite = await host('lanStart', { restore: true })
+    }
+  } catch (e) {
+    if (e !== retry && version === generation) {
+      if (state.phase === 'online' && currentAge() > 2500) phase('retrying')
+      if (!e.offline && state.reason !== e.message) toast(e.message)
+      state.reason = e.message
+    }
+  } finally {
+    next = Date.now() + (state.phase === 'online' ? 1050 : 2400)
+    running = false
+  }
+}
+export function reconnect() {
+  settings().disconnected = false
+  reconnectAt = Date.now()
+  next = 0
+  phase('retrying')
+  changed()
+  maintain()
+}
+export async function pair(code = '') {
+  if (settings().peer) throw Error('Forget the previous device before pairing.')
+  name = await host('lanName')
+  phase('pairing')
+  if (!isIPad) {
+    invite = await host('lanStart', code ? { reverse: code } : {})
+    return invite
+  }
+  invite = code
+  const reply = await send('pair')
+  await host('lanRemember', { invite })
+  checkDevice(reply)
+  contact()
+  changed()
+  next = 0
+}
+export async function cancelPair() {
+  if (isIPad) await host('lanCancel')
+  if (!settings().peer) {
+    generation++
+    phase('idle')
+    if (!isIPad) await host('lanForget')
+  }
+}
+export async function disconnect(forget = false) {
+  const cfg = settings()
+  cfg.disconnected = true
+  generation++
+  if (isIPad && invite) send('bye').catch(() => {})
+  phase('disconnected')
+  changed()
+  if (forget) {
+    if (isIPad) await host('lanRemember', { invite: '' })
+    else await host('lanForget')
+    invite = null
+    state.remotePaused = false
+    state.issues.clear()
+    duplicates.clear()
+    pending.clear()
+    Object.assign(cfg, { peer: null, name: '', paused: false, links: [], rules: [], removed: [], exclude: [] })
+    phase('idle')
+  }
+  await store.syncPrefs()
+}
+export function setup(options) {
+  initFiles(options)
+  const cfg = settings()
+  name = isIPad ? 'iPad' : 'Windows'
+  window.addEventListener('foldersUpdated', options.refresh)
+  for (const l of [...cfg.links]) {
+    if (!store.library.pages.includes(l.path)) unlink(cfg, l)
+    else if (l.problem) state.issues.set(l.id, { peer: l, message: l.problem })
+  }
+  if (cfg.peer) {
+    host('lanName').then(value => { name = value }).catch(() => {})
+    if (cfg.auto && !cfg.disconnected) reconnect()
+    else { cfg.disconnected = true; phase('disconnected') }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) next = 0
+  })
+  setInterval(maintain, 500)
+}

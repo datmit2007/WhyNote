@@ -164,7 +164,7 @@ function later() {
 }
 pop.onpointerenter = () => clearTimeout(timer)
 pop.onpointerleave = (e) => {
-  if (e.pointerType === 'mouse' && !pop.contains(document.activeElement)) later()
+  if (e.pointerType === 'mouse' && !pop.querySelector('.wifiCard') && !pop.contains(document.activeElement)) later()
 }
 document.addEventListener(
   'pointerdown',
@@ -191,7 +191,7 @@ export function hover(b, fill) {
   b.classList.add('drop')
   b.onpointerenter = (e) => {
     if (e.pointerType !== 'mouse' || e.buttons) return
-    if (!pop.hidden && pop.querySelector('input:focus')) return
+    if (!pop.hidden && pop.querySelector('input:focus, .wifiCard')) return
     if (!pop.hidden && owner === b) {
       clearTimeout(timer)
       return

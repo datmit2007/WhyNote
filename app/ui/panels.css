@@ -592,3 +592,36 @@ article:has(.themes) .choice {
 #dialogBody article {
   scrollbar-gutter: stable;
 }
+
+/* Device connection and per-page sync are independent. */
+.wifiCard { width: min(298px, calc(100vw - 28px)); padding: 3px; }
+.syncHeading, .syncDetails, .syncRow { display: flex; align-items: center; gap: 10px; }
+.syncHeading { padding: 0 0 4px 10px; font-size: 14px; }
+.syncHeading i { flex: 1; }
+.syncDetails { background: var(--sel); border-radius: 8px; padding: 12px; margin: 0 0 5px; }
+.syncDetails div { min-width: 0; overflow-wrap: anywhere; }
+#popup .syncDetails small { margin: 2px 0 0; }
+#popup .syncCaption { color: var(--fg); overflow-wrap: anywhere; }
+#popup .syncTime { margin-bottom: 9px; }
+.syncAction { display: flex; width: 100%; padding: 9px 10px; gap: 10px; justify-content: flex-start; }
+.syncAction span, .syncAction small { overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.syncAction span { flex: 1; min-width: 0; }
+.syncRow .syncAction { flex: 1; min-width: 0; }
+#popup .syncAction small, .syncAction small { max-width: 42%; margin: 0; color: var(--muted); }
+.syncQr { display: block; max-width: 100%; margin: 14px auto; border-radius: 7px; }
+#dialogBody .syncAction { margin: 3px 0; }
+.syncAction[aria-checked=true] svg { color: var(--accent); }
+.row .syncMark { display: inline-flex; margin-left: auto; flex: none; }
+#wifi { position: relative; }
+#wifi[data-sync=online]::after {
+  content: ''; position: absolute; width: 6px; height: 6px; border-radius: 50%;
+  background: #4aa77b; right: 4px; bottom: 5px; box-shadow: 0 0 0 1.5px var(--bg);
+}
+#wifi[data-sync=done] svg, .row [data-sync=done] svg { color: color-mix(in srgb, #4aa77b 74%, var(--fg)); }
+#wifi[data-sync=conflict], #status [data-sync=conflict], .row [data-sync=conflict] svg { color: var(--danger); }
+#wifi[data-sync=pending], .row [data-sync=pending] svg { color: color-mix(in srgb, #d3a044 78%, var(--fg)); }
+#status #syncStatus { gap: 5px; padding-inline: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-sync=syncing] svg, [data-sync=retrying] svg { animation: wifiTurn 1.4s linear infinite; }
+}
+@keyframes wifiTurn { to { transform: rotate(360deg); } }
