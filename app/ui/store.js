@@ -36,6 +36,7 @@ export let doc = null,
   assets = {},
   path = '',
   error = null
+export let changeTag
 let delay,
   prefsDelay,
   revision = 0,
@@ -151,6 +152,7 @@ export async function load(id) {
   if (!Number.isFinite(Date.parse(doc.createdAt))) doc.createdAt = data.createdAt || null
   assets = data.assets
   path = id
+  changeTag = crypto.randomUUID()
   revision = saved = 0
   error = null
   storedFiles = new Set(Object.keys(assets))
@@ -168,12 +170,21 @@ export function relocate(from, to, folder) {
   if (folder) prefs.folded = []
   remember()
 }
+// Incoming changes go through the same validated, atomic save path.
+export function applyRemote(data) {
+  if (!doc || data.doc.id !== doc.id) throw Error('Page changed.')
+  validate(data)
+  doc = data.doc
+  assets = data.assets
+  dirty()
+}
 export function unload() {
   doc = null
   path = ''
   assets = {}
 }
 export function dirty() {
+  changeTag = crypto.randomUUID()
   revision++
   clearTimeout(delay)
   status('Saving…')

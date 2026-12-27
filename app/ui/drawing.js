@@ -242,6 +242,15 @@ export function headingParts() {
     time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
   ]
 }
+export function redrawRemote() {
+  // Historical whole-page undo snapshots could wipe the other device's work.
+  undo = []
+  redo = []
+  selection.clear()
+  paperStyle()
+  redraw()
+  grow(0, extent())
+}
 export function reset() {
   resetTouch?.()
   selection.clear()

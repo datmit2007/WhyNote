@@ -1,6 +1,12 @@
 # WhyNote · Windows x64
 
-Open **WhyNote.exe** in this folder. WhyNote uses the .NET Framework and WebView2 Runtime on Windows. Notes stay on this PC. There is no server or network requirement for writing.
+[Download the latest Windows Wi-Fi preview](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-preview.zip) while signed in to GitHub. Extract the entire ZIP to a writable folder and open **WhyNote.exe**. This preview uses .NET Framework 4.8 and WebView2. For an upgrade, close WhyNote and back up the existing folder. Copy the new executable, app/ui and app/lib into the existing folder. Keep Notes and app/workspace.json in place.
+
+## Wi-Fi preview · Build 9
+
+Open the desired Windows page and choose **Page options → Wi-Fi sync → Share this page**. On iPad choose **Page options → Wi-Fi sync → Scan QR code**, scan the private invitation and choose **Done** on Windows. Keep the linked page open on both devices. Writing also works offline. See [the test guide](shared/README.md) for limits and recovery.
+
+Build 9 records saved uploads while the next Pencil stroke is in progress. After a missed reply, it recognizes a previously uploaded sequence of strokes and sends only the new ones.
 
 ## Writing
 

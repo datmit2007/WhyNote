@@ -36,6 +36,7 @@ static class Program {
 class Window:Form {
     readonly Library library=new Library(Program.Home);
     readonly SemaphoreSlim queue=new SemaphoreSlim(1,1);
+    LanServer sharing;
     WebView2 web;
     CoreWebView2 core;
     bool ready,exiting,closing;
@@ -154,6 +155,7 @@ class Window:Form {
         WindowState=FormWindowState.Maximized;
         Shown+=FitFrame;Resize+=FitFrame;LocationChanged+=FitFrame;
         Shown+=Init;
+        FormClosed+=(s,e)=>{if(sharing!=null)sharing.Dispose();};
         FormClosing+=(s,e)=>{
             if(!ready||exiting||e.CloseReason==CloseReason.WindowsShutDown)return;
             e.Cancel=true;if(!closing){closing=true;core.PostWebMessageAsJson("{\"event\":\"flush\"}");}
@@ -262,6 +264,25 @@ class Window:Form {
                 case "stay":closing=false;break;
                 case "notes":case "exports":
                     Process.Start("explorer.exe","\""+(op=="notes"?library.Notes:library.Exports)+"\"");break;
+                case "lanStart":
+                    if(sharing!=null)sharing.Dispose();
+                    LanServer server=null;
+                    server=await Task.Run(()=>new LanServer((request,text)=>{
+                        BeginInvoke((Action)(()=>{
+                            if(!exiting && server==sharing)
+                                core.PostWebMessageAsJson(Library.Json().Serialize(new { @event="lan",request,text }));
+                        }));
+                    }));
+                    sharing=server;
+                    result=server.Invitation;
+                    break;
+                case "lanReply":
+                    if(sharing!=null)sharing.Reply((string)m["request"],(string)m["text"]);
+                    break;
+                case "lanStop":
+                    if(sharing!=null)sharing.Dispose();
+                    sharing=null;
+                    break;
                 case "pdf":result=await Print(m);break;
                 default:result=await Task.Run(()=>library.Run(op,m));break;
             }

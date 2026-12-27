@@ -32,6 +32,7 @@ import {
 import { tools, settings, focus, appearance } from './tools.js'
 import { exportDialog } from './pdf.js'
 import { example } from './sample.js'
+import { wifi } from './wifi.js'
 import { copySelection, pasteSelection } from './clipboard.js'
 
 let starred = false,
@@ -405,6 +406,10 @@ function pageMenu(b, id, pos) {
       ],
       ...(id === path
         ? [
+            [
+              'Wi-Fi sync…',
+              () => wifi(go, () => switching || !!pendingRename),
+            ],
             [
               'Save a copy',
               () =>

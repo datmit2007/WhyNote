@@ -1,8 +1,10 @@
 import UIKit
+import VisionKit
 import WebKit
 import WhyNoteFiles
 
 final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+    private var scanReply: ((Any?, String?) -> Void)?
     private var editor: WKWebView!
     private var notebook: Notebook!
     private let io = DispatchQueue(label: "WhyNote.files", qos: .userInitiated)
@@ -182,6 +184,30 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
                     defer { if granted { url.stopAccessingSecurityScopedResource() } }
                     return try library.openFile(url)
                 }
+            case "lanScan":
+                guard DataScannerViewController.isSupported, scanReply == nil,
+                      presentedViewController == nil else {
+                    throw EditorError("Scanner unavailable. Paste an invitation instead.")
+                }
+                let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
+                scanner.delegate = self
+                scanner.navigationItem.leftBarButtonItem = UIBarButtonItem(
+                    barButtonSystemItem: .cancel, target: self, action: #selector(cancelScanner))
+                scanner.title = "Scan the Windows invitation"
+                let nav = UINavigationController(rootViewController: scanner)
+                nav.isModalInPresentation = true
+                scanReply = replyHandler
+                present(nav, animated: true) {
+                    do { try scanner.startScanning() }
+                    catch { self.endScan(nil, "Allow camera access or paste an invitation.") }
+                }
+            case "lanExchange":
+                guard let code = args["invite"] as? String, let text = args["text"] as? String
+                else { throw EditorError("Missing invitation.") }
+                try LanExchange(invite: code, text: text).run(replyHandler)
+            case "lanCheckpoint":
+                guard let id = args["page"] as? String else { throw EditorError("Missing page.") }
+                background { try LanExchange.checkpoint(id, write: args["text"] as? String) }
             case "sharePage":
                 guard let id = args["path"] as? String else { throw EditorError("Choose a page.") }
                 share(try library.pageURL(id))
@@ -204,6 +230,28 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
             default: background { try library.perform(op, args) }
             }
         } catch { replyHandler(nil, error.localizedDescription) }
+    }
+}
+
+extension EditorController: DataScannerViewControllerDelegate {
+    @objc private func cancelScanner() { endScan("", nil) }
+
+    private func endScan(_ value: String?, _ message: String?) {
+        guard let reply = scanReply else { return }
+        scanReply = nil
+        dismiss(animated: true) { reply(value, message) }
+    }
+
+    func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
+                     allItems: [RecognizedItem]) {
+        for item in addedItems {
+            if case .barcode(let code) = item, let text = code.payloadStringValue,
+               text.count <= 96, (try? LanExchange(invite: text, text: "{}")) != nil {
+                scanner.stopScanning()
+                endScan(text, nil)
+                return
+            }
+        }
     }
 }
 
