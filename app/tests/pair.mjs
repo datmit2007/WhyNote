@@ -201,3 +201,21 @@ test('an incoming naming conflict on Windows does not cause repeated uploads', a
   assert.equal(link.remoteIssue, false)
   assert.equal(pc.pages.get('Ideas (2)').doc.id, link.id)
 })
+
+test('switching tabs updates link status even without a connection', async t => {
+  const { pc, pad } = await paired(t)
+  await pc.store.create(exam)
+  await pc.syncFiles.sharePage(exam, true)
+  await pad.store.create('Private')
+  await pad.sync()
+  await pad.sync()
+  await pad.peer.disconnect()
+  const seen = []
+  pad.window.addEventListener('wifiState', () => {
+    seen.push(!!pad.syncFiles.byPath(pad.store.path))
+  })
+  await pad.store.load(exam)
+  await pad.store.load('Private')
+  await pad.store.load(exam)
+  assert.deepEqual(seen, [true, false, true])
+})
