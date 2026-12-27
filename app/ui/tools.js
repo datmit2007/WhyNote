@@ -13,6 +13,7 @@ import {
   toggle,
   host,
   icon,
+  isIPad,
 } from './ui.js'
 import { prefs, doc, remember, dirty, library } from './store.js'
 import {
@@ -61,7 +62,7 @@ function themePicker(area) {
     const b = button(opts, name, null, () => {
       prefs.theme = name
       $('fontInfo').querySelector('small').textContent =
-        name === 'Default' ? 'Segoe UI' : 'iA Writer Quattro S'
+        name === 'Default' ? (isIPad ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
       appearance()
       remember()
       for (const x of opts.children) x.setAttribute('aria-pressed', x === b)
@@ -101,15 +102,17 @@ export function settings(start = 'Appearance') {
           remember()
         }
       )
-      button(choice(area, 'Sidebar width'), 'Reset', null, () => {
-        prefs.sidebar = 0
-        document.body.style.removeProperty('--sidebar')
-        remember()
-      })
+      if (!isIPad) {
+        button(choice(area, 'Sidebar width'), 'Reset', null, () => {
+          prefs.sidebar = 0
+          document.body.style.removeProperty('--sidebar')
+          remember()
+        })
+      }
       choice(
         area,
         'Interface font',
-        prefs.theme === 'Default' ? 'Segoe UI' : 'iA Writer Quattro S'
+        prefs.theme === 'Default' ? (isIPad ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
       ).id = 'fontInfo'
     } else if (key === 'Pen') {
       const row = choice(
@@ -130,12 +133,14 @@ export function settings(start = 'Appearance') {
           remember()
         }
       )
-      choice(
-        area,
-        'Move an image',
-        'Drag to move or pull a corner to resize. Hold Ctrl to ignore guides.'
-      )
-      choice(area, 'Write over an image', 'Use a stylus or hold Alt while drawing with the mouse.')
+      if (isIPad) {
+        choice(area, 'Write', 'Write on the page or an image. Double-tap Apple Pencil to switch between the eraser and your previous tool.')
+        choice(area, 'Navigate', 'Swipe to pan. Pinch to zoom, or double-tap to zoom in and back out.')
+        choice(area, 'Move an image', 'In Select, drag with a finger or Apple Pencil. Pull a corner to resize.')
+      } else {
+        choice(area, 'Move an image', 'Drag to move or pull a corner to resize. Hold Ctrl to ignore guides.')
+        choice(area, 'Write over an image', 'Use a stylus or hold Alt while drawing with the mouse.')
+      }
     } else if (key === 'Paper') {
       segments(choice(area, 'Pattern'), patterns, doc.paper.pattern, (k) => changePaper('pattern', k))
       segments(
@@ -174,11 +179,15 @@ export function settings(start = 'Appearance') {
       }
       area.append(el('small', 'caption', 'Applies to this page only. Existing ink keeps its color.'))
     } else if (key === 'Library') {
-      button(choice(area, 'Notes', library.notes), 'Open folder', null, () => host('notes'))
-      button(choice(area, 'PDF exports', library.exports), 'Open folder', null, () => host('exports'))
+      const notes = choice(area, 'Notes', library.notes)
+      const exports = choice(area, 'PDF exports', library.exports)
+      if (!isIPad) {
+        button(notes, 'Open folder', null, () => host('notes'))
+        button(exports, 'Open folder', null, () => host('exports'))
+      }
       choice(
         area,
-        'WhyNote · Windows',
+        isIPad ? 'WhyNote · iPad' : 'WhyNote · Windows',
         'Stored locally. Each .wnote includes the ink and images for one page.'
       )
     } else {
@@ -192,16 +201,20 @@ export function settings(start = 'Appearance') {
         ['Click a line / place free text', 'T / Shift + T'],
         ['Finish typing / cancel', 'Ctrl + Enter / Esc'],
         ['Straight line', 'L or Shift + pen'],
-        ['Pan', 'Space + drag'],
-        ['Scroll horizontally', 'Shift + scroll'],
-        ['Draw on an image with the mouse', 'Alt + drag'],
-        ['Zoom', 'Ctrl + scroll'],
+        ...(isIPad
+          ? [['Pan', 'One finger'], ['Zoom', 'Pinch'], ['Tool options', 'Tap the active tool']]
+          : [
+              ['Pan', 'Space + drag'],
+              ['Scroll horizontally', 'Shift + scroll'],
+              ['Draw on an image with the mouse', 'Alt + drag'],
+              ['Zoom', 'Ctrl + scroll'],
+            ]),
         ['Cut / copy selection', 'Ctrl + X / Ctrl + C'],
         ['Paste selection or image', 'Ctrl + V'],
         ['Export PDF', 'Ctrl + P'],
         ['Exit focus mode', 'Esc'],
       ])
-        choice(area, label).append(el('kbd', '', key))
+        choice(area, label).append(el('kbd', '', isIPad ? key.replaceAll('Ctrl', '⌘') : key))
     }
     area.scrollTop = offset
   }

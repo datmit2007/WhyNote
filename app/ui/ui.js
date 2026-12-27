@@ -30,15 +30,32 @@ export function button(parent, title, name, fn, size = 17) {
   parent.append(b)
   return b
 }
+const appleHost = window.webkit?.messageHandlers?.notebook
+export const isIPad = Boolean(appleHost)
+if (isIPad) {
+  // Keep WebKit's smart zoom from magnifying the toolbar along with the paper.
+  document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1, user-scalable=no'
+  const style = document.createElement('link')
+  style.rel = 'stylesheet'
+  style.href = 'ipad.css'
+  document.head.append(style)
+}
 const requests = new Map()
 let seq = 0
 export function host(op, args = {}) {
+  if (isIPad) {
+    return appleHost.postMessage({ op, ...args }).then((result) => {
+      // WebKit can share an empty NSArray between pages, folders and preferences.
+      // Restore separate mutable lists before the editor creates its first notebook.
+      return op === 'list' ? JSON.parse(JSON.stringify(result)) : result
+    })
+  }
   return new Promise((resolve, reject) => {
     requests.set(++seq, { resolve, reject })
     window.chrome.webview.postMessage({ op, seq, ...args })
   })
 }
-window.chrome.webview.addEventListener('message', ({ data }) => {
+window.chrome?.webview?.addEventListener('message', ({ data }) => {
   if (data.event === 'openPage') {
     window.dispatchEvent(new Event('openPage'))
     return

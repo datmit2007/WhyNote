@@ -1,6 +1,7 @@
 import { firstRule as RULE_START, ruling, align, visualLines, lineMetrics } from './ruled.js'
 import { recognize, cutInk } from './geometry.js'
-import { $, el, segments, hide, toast } from './ui.js'
+import { $, el, segments, hide, toast, isIPad } from './ui.js'
+import { touchNavigation } from './touch.js'
 import { stroke } from './ink.js'
 import { scrollbars } from './scrollbars.js'
 import { doc, path, prefs, assets, dirty, remember, updateStatus } from './store.js'
@@ -10,7 +11,7 @@ export const HEAD = 104,
   WRITE = 1115.4
 export const view = $('viewport'),
   canvas = $('canvas')
-export let tool = 'select',
+export let tool = isIPad ? 'pen' : 'select',
   scale = 1,
   selection = new Set()
 let width = W,
@@ -102,7 +103,7 @@ function drawObject(o) {
   nodes.set(o, node)
   canvas.append(node)
 }
-const setTracks = scrollbars(view, panTo)
+const setTracks = scrollbars(view, panTo, isIPad)
 let rightmost = 0,
   lowest = 0
 function measure() {
@@ -197,25 +198,34 @@ function panTo(left, top) {
   const right = (left + view.clientWidth) / scale,
     bottom = (top + view.clientHeight) / scale - HEAD
   if (right > width + 0.01 || bottom > height - 250) grow(right > width + 0.01 ? right : 0, bottom)
-  view.scrollLeft = left
-  view.scrollTop = top
+  view.scrollTo(left, top)
 }
-export function layout(zoom = prefs.zoom, cy = 0, cx = 0) {
+// Keep both writing edges in shared document units. Only the portrait
+// iPad zoom label uses the symmetric writing area as its 100% reference.
+function zoomBase() {
+  return isIPad && innerHeight > innerWidth && view.clientWidth
+    ? view.clientWidth / (2 * LEFT + WRITE)
+    : 1
+}
+export function layout(zoom = prefs.zoom, cy = 0, cx = 0, target = null) {
+  if (!target) resetTouch?.()
   if (!doc || !view.clientWidth) return
   $('inlineText')?.finishEdit()
   const y = (view.scrollTop + cy) / scale,
     x = (view.scrollLeft + cx) / scale
   const fit = zoom === 'fit',
-    span = contentWidth()
+    span = contentWidth(),
+    centerGuides = isIPad && innerHeight > innerWidth && zoom === '100%'
   prefs.zoom = zoom
-  scale = fit ? view.clientWidth / span : parseFloat(zoom) / 100
+  scale = fit ? view.clientWidth / span : zoomBase() * parseFloat(zoom) / 100
   if (!Number.isFinite(scale) || scale <= 0) scale = 1
   $('zoom').textContent = fit ? 'Fit content' : zoom
   $('zoom').setAttribute('aria-label', 'Zoom · ' + $('zoom').textContent)
   height = Math.max(height, y + view.clientHeight / scale + 800)
   expanded = fit ? 0 : Math.max(rightmost ? rightmost + 30 : 0, view.scrollLeft > 0 ? expanded : 0)
   dimensions()
-  panTo(fit ? 0 : Math.max(0, x * scale - cx), y * scale - cy)
+  if (target) panTo(centerGuides ? 0 : target.left, target.top)
+  else panTo(fit || centerGuides ? 0 : Math.max(0, x * scale - cx), y * scale - cy)
   if (selection.size) showSelection()
   remember()
 }
@@ -233,6 +243,7 @@ export function headingParts() {
   ]
 }
 export function reset() {
+  resetTouch?.()
   selection.clear()
   choose(tool)
   undo = []
@@ -247,7 +258,7 @@ export function reset() {
   redraw()
   height = Math.max(3400, extent() + 1700, y + 2000)
   layout()
-  panTo(prefs.zoom === 'fit' ? 0 : x * scale, y * scale)
+  panTo(prefs.zoom === 'fit' || (isIPad && innerHeight > innerWidth && prefs.zoom === '100%') ? 0 : x * scale, y * scale)
   tracks(true)
 }
 let observedWidth = 0
@@ -286,7 +297,7 @@ view.onwheel = (e) => {
   if (act) return
   const r = view.getBoundingClientRect()
   layout(
-    clamp(Math.round(scale * 20) * 5 + (e.deltaY > 0 ? -5 : 5), 25, 250) + '%',
+    clamp(Math.round(scale / zoomBase() * 20) * 5 + (e.deltaY > 0 ? -5 : 5), 25, 250) + '%',
     e.clientY - r.top,
     e.clientX - r.left
   )
@@ -317,8 +328,18 @@ function eraseCursor() {
   canvas.style.cursor =
     'url("data:image/svg+xml,' + encodeURIComponent(art) + '") ' + c + ' ' + c + ', crosshair'
 }
+let beforeEraser = 'pen'
+if (isIPad) {
+  window.addEventListener('pencilDoubleTap', () => {
+    if (act || !doc || view.inert || $('dialog').open ||
+        document.activeElement?.matches('input, textarea, [contenteditable]')) return
+    hide()
+    choose(tool === 'erase' ? beforeEraser : 'erase')
+  })
+}
 export function choose(t) {
   if (act) return
+  if (t === 'erase' && tool !== 'erase') beforeEraser = tool
   tool = t
   canvas.dataset.tool = t
   canvas.style.cursor =
@@ -450,6 +471,7 @@ function outline(r, image = false) {
   )
 }
 function showSelection(preview) {
+  if (isIPad && !preview) $('removeSelection').hidden = !selection.size
   clearHandles()
   if (!selection.size) return
   const obj = [...selection][0]
@@ -458,6 +480,7 @@ function showSelection(preview) {
   outline(r, image)
   if (!image) return
   // Handles have the same hit area at every zoom.
+  const hit = isIPad ? Math.max(10, Math.min(22, Math.min(r.w, r.h) * scale / 3)) : 10
   for (const [corner, id] of [
     ['nw', 'nwHandle'],
     ['ne', 'topHandle'],
@@ -473,7 +496,7 @@ function showSelection(preview) {
       transform: 'translate(' + x + ' ' + y + ') scale(' + 1 / scale + ')',
     })
     grip.append(
-      svg('rect', { x: -10, y: -10, width: 20, height: 20, fill: 'transparent' }),
+      svg('rect', { x: -hit, y: -hit, width: hit * 2, height: hit * 2, fill: 'transparent' }),
       svg('rect', {
         x: -5,
         y: -5,
@@ -584,6 +607,55 @@ function erase(e) {
 function at(e) {
   return e.target.obj || e.target.parentElement?.obj
 }
+// WebKit may quantize PointerEvent coordinates. Match UIKit's coalesced
+// subpixel samples to the active stroke by time and start location. Keep the
+// pointer stream as a complete fallback when native data is late or absent.
+let pencilBatch
+function matchPencil(a) {
+  if (!a?.pencilZoom || !pencilBatch || a.native || prefs.smoothing === 'raw') return
+  const { points, started } = pencilBatch
+  if (!points.length || Math.abs(started - a.started) > 95) return
+  if (Math.hypot(points[0] - a.clientX, points[1] - a.clientY) > 3) return
+  a.native = pencilBatch
+}
+if (isIPad) {
+  window.whyNotePencil = (phase, points) => {
+    if (phase === 'start') pencilBatch = { points: [], started: performance.now() }
+    if (!pencilBatch) return
+    pencilBatch.points.push(...points)
+    if (phase === 'start') matchPencil(act)
+    if (phase === 'end') {
+      pencilBatch.done = true
+      pencilBatch = null
+    }
+  }
+}
+function inkPoints(a) {
+  if (!a.native) return a.points
+  const { points, done } = a.native
+  const ink = a.precise
+  for (let i = a.consumed; i + 1 < points.length; i += 2) {
+    const x = Math.max(0, (points[i] - a.origin.left) / a.pencilZoom)
+    const y = Math.max(0, (points[i + 1] - a.origin.top) / a.pencilZoom)
+    const prev = ink.at(-1)
+    if (!prev || Math.hypot(x - prev[0], y - prev[1]) * a.pencilZoom > 0.12) ink.push([x, y])
+  }
+  a.consumed = points.length
+  if (ink.length < 2) return a.points
+  const last = ink.at(-1), tip = a.points.at(-1)
+  const gap = Math.hypot(last[0] - tip[0], last[1] - tip[1]) * a.pencilZoom
+  if (gap <= 3) return done || gap < 1 ? ink : [...ink, tip]
+  // On a fast lift WebKit may deliver pointerup before the last UIKit
+  // batch. Keep the precise body and append just the missing pointer tail.
+  if (!done) {
+    for (let i = a.points.length - 2; i >= Math.max(0, a.points.length - 12); i--) {
+      const p = a.points[i]
+      if (Math.hypot(last[0] - p[0], last[1] - p[1]) * a.pencilZoom < 1)
+        return ink.concat(a.points.slice(i + 1))
+    }
+  }
+  return a.points
+}
 function down(e) {
   if (act || !doc || e.button === 2 || $('dialog').open) return
   if ($('inlineText')) {
@@ -594,7 +666,7 @@ function down(e) {
   hide()
   const [x, y] = toLocal(e),
     obj = at(e)
-  let type = hand || e.pointerType === 'touch' || e.button === 1 ? 'hand' : tool
+  let type = hand || (!isIPad && e.pointerType === 'touch') || e.button === 1 ? 'hand' : tool
   const corner = e.target.closest('[data-grip]')?.dataset.grip
   const imageDrag =
     obj?.type === 'img' && e.pointerType === 'mouse' && !e.altKey && !e.shiftKey && type === 'pen'
@@ -664,7 +736,15 @@ function down(e) {
   // A dark annotation on a light screenshot must stay dark in either theme.
   if (obj?.type === 'img' && luma(rgb(o.color)) < 72) o.fixedInk = true
   act.o = o
+  act.pencilZoom = isIPad && e.pointerType === 'pen' && type !== 'line' ? scale : 0
   act.points = [[x, y]]
+  if (act.pencilZoom && prefs.smoothing !== 'raw') {
+    Object.assign(act, {
+      started: performance.now(), clientX: e.clientX, clientY: e.clientY,
+      origin: canvas.getBoundingClientRect(), precise: [], consumed: 0,
+    })
+    matchPencil(act)
+  }
   act.node = art(o)
   canvas.append(act.node)
 }
@@ -737,24 +817,27 @@ function move(e) {
   }
   const samples = e.getCoalescedEvents?.() || []
   const box = canvas.getBoundingClientRect()
+  // Keep closely spaced Pencil samples when reversing direction. At high
+  // zoom, a fixed half page unit used to drop over a point of screen travel.
+  const spacing = a.pencilZoom && prefs.smoothing !== 'raw' ? 0.2 / a.pencilZoom : 0.5
   for (const item of samples.length ? samples : [e]) {
     const pt = [
         Math.max(0, (item.clientX - box.left) / scale),
         Math.max(0, (item.clientY - box.top) / scale),
       ],
       last = a.points.at(-1)
-    if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.5) continue
+    if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) < spacing) continue
     a.points.push(pt)
   }
   if (a.type === 'pen' && prefs.holdShape) {
-    if (!a.anchor || Math.hypot(x - a.anchor[0], y - a.anchor[1]) * scale > 4) {
+    if (!a.anchor || Math.hypot(x - a.anchor[0], y - a.anchor[1]) * scale > (a.pencilZoom ? 1.5 : 4)) {
       clearTimeout(a.timer)
       a.anchor = [x, y]
       a.shape = null
       a.node.removeAttribute('transform')
       a.timer = setTimeout(() => {
         if (act !== a) return
-        a.shape = recognize(a.points, scale)
+        a.shape = recognize(inkPoints(a), scale)
         if (!a.shape) return
         cancelAnimationFrame(a.frame)
         a.frame = null
@@ -766,7 +849,7 @@ function move(e) {
   }
   if (!a.frame)
     a.frame = requestAnimationFrame(() => {
-      a.node.setAttribute('d', stroke(a.points, 0, 0, prefs.smoothing))
+      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, prefs.smoothing, a.pencilZoom))
       a.frame = null
     })
 }
@@ -789,14 +872,15 @@ export function finish() {
       y = Infinity,
       u = 0,
       v = 0
-    for (const [i, j] of a.points) {
+    const points = inkPoints(a)
+    for (const [i, j] of points) {
       x = Math.min(x, i)
       y = Math.min(y, j)
       u = Math.max(u, i)
       v = Math.max(v, j)
     }
     commit(
-      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(a.points, x, y, prefs.smoothing) }],
+      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(points, x, y, prefs.smoothing, a.pencilZoom) }],
       true
     )
   } else if (a.cut?.cuts.size) commit(doc.items.flatMap((o) => a.cut.cuts.get(o) ?? [o]))
@@ -826,6 +910,45 @@ window.addEventListener('keydown', (e) => {
 })
 window.addEventListener('keyup', (e) => {
   if (e.key === 'Alt') canvas.classList.remove('annotate')
+})
+// A second finger changes a tentative object drag into a pinch. No edit or
+// undo entry should survive that transition.
+function fingerSelect(e) {
+  if (tool !== 'select' || hand || (!at(e) && !e.target.closest('[data-grip]'))) return
+  const previous = new Set(selection)
+  down(e)
+  const action = act
+  if (!action) return
+  return {
+    move,
+    finish,
+    cancel() {
+      if (act !== action) return
+      act = null
+      for (const o of selection) nodes.get(o).style.removeProperty('transform')
+      if (action.next) {
+        const { x, y, w, h } = action.obj
+        const node = nodes.get(action.obj)
+        for (const [k, value] of Object.entries({ x, y, width: w, height: h })) node.setAttribute(k, value)
+      }
+      $('paper').classList.remove('aligning', 'snapLeft', 'snapRight', 'snapRow')
+      selection = previous
+      showSelection()
+    },
+  }
+}
+const resetTouch = !isIPad ? null : touchNavigation(canvas, view, {
+  scale: () => scale,
+  zoomBase,
+  fitScale: () => view.clientWidth / contentWidth(),
+  zoom: (target) => layout(target.zoom, 0, 0, target),
+  panTo,
+  busy: () => !!act || !doc || $('dialog').open,
+  select: fingerSelect,
+  clearSelection() {
+    selection.clear()
+    showSelection()
+  },
 })
 canvas.onpointerdown = down
 canvas.onpointermove = move

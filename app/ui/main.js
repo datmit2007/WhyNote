@@ -1,4 +1,4 @@
-import { $, el, button, host, menu, modal, promptName, hide, toast, icon } from './ui.js'
+import { $, el, button, host, menu, modal, promptName, hide, toast, icon, isIPad } from './ui.js'
 import {
   prefs,
   library,
@@ -42,11 +42,36 @@ const previous = [],
   next = []
 const sort = (a, b) => a.localeCompare(b, 'en', { numeric: true }) * (reverse ? -1 : 1)
 const exists = (id) => library.pages.includes(id)
+let sideMotion, pageMotion
 function side(on) {
+  const panel = document.querySelector('aside')
+  const animate = isIPad && on !== sideVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
   sideVisible = on
-  document.querySelector('aside').hidden = !on
   $('reopen').hidden = on
+  sideMotion?.cancel()
+  pageMotion?.cancel()
+  panel.classList.remove('closing')
+  if (!animate) {
+    panel.hidden = !on
+    return
+  }
+  panel.hidden = false
+  panel.classList.toggle('closing', !on)
+  const width = panel.offsetWidth
+  const timing = { duration: 185, easing: 'cubic-bezier(.22,.75,.25,1)' }
+  const slide = (node, from, to) => node.animate([
+    { transform: 'translateX(' + from + 'px)' },
+    { transform: 'translateX(' + to + 'px)' },
+  ], timing)
+  sideMotion = slide(panel, on ? -width : 0, on ? 0 : -width)
+  // In landscape the sidebar takes up space. Resize the paper just once.
+  if (innerWidth > 960) pageMotion = slide(document.querySelector('main'), on ? -width : width, 0)
+  sideMotion.onfinish = () => {
+    panel.hidden = !sideVisible
+    panel.classList.remove('closing')
+  }
 }
+if (isIPad) matchMedia('(max-width: 960px)').addEventListener('change', (e) => side(!e.matches))
 function reveal(id) {
   prefs.folded = prefs.folded.filter((p) => !id.startsWith(p + '/'))
   starred = false
@@ -88,6 +113,13 @@ function tree(draft) {
             ],
             e
           )
+        if (isIPad) {
+          const more = button(row, 'Folder options', 'EllipsisVertical', (e) => {
+            e.stopPropagation()
+            row.oncontextmenu({ x: more.getBoundingClientRect().left, y: more.getBoundingClientRect().bottom })
+          })
+          more.className = 'folderMenu'
+        }
         if (open) {
           let nest = el('div', 'nested')
           node.append(nest)
@@ -319,7 +351,7 @@ function remove(id, folder = false) {
     el(
       'p',
       '',
-      folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to the Recycle Bin?'
+      folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad ? 'Recently Deleted?' : 'the Recycle Bin?')
     )
   )
   submit(
@@ -383,6 +415,11 @@ function pageMenu(b, id, pos) {
                 }),
               'Copy',
             ],
+            ...(isIPad ? [['Share .wnote…', async () => {
+              finish()
+              await flush()
+              await host('sharePage', { path: id })
+            }, 'FileDown']] : []),
             ['Export PDF', exportDialog, 'FileDown'],
           ]
         : []),
@@ -420,7 +457,7 @@ function browse() {
   add('rail', 'railImg', 'Insert image', 'ImagePlus', () => $('addImage').click())
   add('rail', 'railPaper', 'Paper', 'NotebookPen', () => settings('Paper'))
   add('rail', 'railPdf', 'Export PDF', 'FileDown', exportDialog)
-  add('rail', 'railDir', 'Open notes folder', 'FolderOpen', () => host('notes'))
+  if (!isIPad) add('rail', 'railDir', 'Open notes folder', 'FolderOpen', () => host('notes'))
   add('actions', 'new', 'New page · Ctrl+Enter', 'SquarePen', () => newPage())
   add('actions', 'newFolder', 'New folder', 'FolderPlus', () => newFolder())
   add('actions', 'sort', 'Sort by name', 'ArrowDownAZ', () => {
@@ -449,6 +486,10 @@ function browse() {
   $('path').prepend(back, forward)
   $('crumb').ondblclick = () => rename()
   $('pageTitle').onclick = () => rename(path, false, $('pageTitle'))
+  if (isIPad) {
+    const remove = add('path', 'removeSelection', 'Delete selection', 'Trash2', removeSelection)
+    remove.hidden = true
+  }
   add('path', 'pin', 'Bookmark page', 'Bookmark', () => star(path))
   add('path', 'more', 'Page options', 'EllipsisVertical', () => pageMenu($('more'), path))
   $('search').oninput = tree
@@ -589,16 +630,20 @@ window.onkeydown = (e) => {
     fn()
   }
 }
+async function saveWorkspace() {
+  if ($('dialog').open && $('dialogTop').lastChild.disabled)
+    throw Error('Please wait for the current task to finish.')
+  $('inlineName')?.blur()
+  if (creating) await creating
+  if (pendingRename) await pendingRename
+  finish()
+  await flush()
+  await syncPrefs()
+}
+if (isIPad) window.whyNoteSave = saveWorkspace
 window.addEventListener('flush', async () => {
   try {
-    if ($('dialog').open && $('dialogTop').lastChild.disabled)
-      throw Error('Please wait for the current task to finish.')
-    $('inlineName')?.blur()
-    if (creating) await creating
-    if (pendingRename) await pendingRename
-    finish()
-    await flush()
-    await syncPrefs()
+    await saveWorkspace()
     host('exit')
   } catch (e) {
     host('stay')

@@ -1,6 +1,13 @@
 // The drawn workspace can grow indefinitely. The thumb tracks the used part of it,
 // with extra room only while the user is exploring beyond the last object.
-export function scrollbars(view, pan) {
+export function scrollbars(view, pan, overlay = false) {
+  let fade
+  function show() {
+    if (!overlay) return
+    clearTimeout(fade)
+    view.classList.add('scrolling')
+    fade = setTimeout(() => view.classList.remove('scrolling'), 420)
+  }
   function axis(id, vertical) {
     const track = document.getElementById(id),
       thumb = track.firstElementChild
@@ -64,6 +71,7 @@ export function scrollbars(view, pan) {
     track.onpointerdown = (e) => {
       if (e.button !== 0 || !range || drag) return
       e.preventDefault()
+      show()
       if (e.target !== thumb) {
         const side = e[coordinate] < thumb.getBoundingClientRect()[pos] ? -1 : 1
         scroll(Math.min(range, view[at] + side * view[size] * 0.88))
@@ -89,6 +97,7 @@ export function scrollbars(view, pan) {
           if (!drag || e.pointerId !== drag.id) return
           drag = null
           track.classList.remove('dragging')
+          show()
           cancelAnimationFrame(raf)
           raf = null
           refresh()
@@ -130,7 +139,10 @@ export function scrollbars(view, pan) {
   }
   const resize = new ResizeObserver(refresh)
   for (const id of ['horizontal', 'vertical']) resize.observe(document.getElementById(id))
-  view.addEventListener('scroll', refresh)
+  view.addEventListener('scroll', () => {
+    refresh()
+    show()
+  })
   return (w, h, reset = false) => {
     x.set(w, reset)
     y.set(h, reset)

@@ -1,4 +1,4 @@
-import { $, el, button, choice, segments, toggle, modal, toast, host } from './ui.js'
+import { $, el, button, choice, segments, toggle, modal, toast, host, isIPad } from './ui.js'
 import { path, doc, title, flush } from './store.js'
 import {
   W as minWidth,
@@ -180,7 +180,8 @@ export function exportDialog() {
       await document.fonts.ready
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
       const done = await host('pdf', { name: file, w: width, h: height })
-      toast('Exported ' + done, 'Open folder', () => host('exports'))
+      if (isIPad) toast('Exported ' + done, 'Share', () => host('sharePDF', { name: done }))
+      else toast('Exported ' + done, 'Open folder', () => host('exports'))
     } finally {
       print.replaceChildren()
       css.remove()
