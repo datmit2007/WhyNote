@@ -15,7 +15,7 @@ export const prefs = {
   marker: 20,
   font: 28,
   showGuide: false,
-  smoothing: 'balanced',
+  smoothing: 'strong',
   holdShape: true,
   eraser: 'stroke',
   eraseWidth: 20,
@@ -161,17 +161,17 @@ export async function load(id) {
   // the status badge for a newly selected tab.
   window.dispatchEvent(new Event('wifiState'))
 }
-export function relocate(from, to, folder) {
+export function relocate(from, to, folder, remote = false) {
   function change(id) {
     return (folder ? id.startsWith(from + '/') : id === from) ? to + id.slice(from.length) : id
   }
   path = change(path)
-  window.dispatchEvent(new CustomEvent("notebookMove", { detail: { from, to, folder } }))
+  window.dispatchEvent(new CustomEvent("notebookMove", { detail: { from, to, folder, remote } }))
   prefs.current = path
   for (let key of ['tabs', 'stars']) prefs[key] = prefs[key].map(change)
   for (const key of ['positions', 'horizontal'])
     prefs[key] = Object.fromEntries(Object.entries(prefs[key]).map(([k, v]) => [change(k), v]))
-  if (folder) prefs.folded = []
+  if (folder) prefs.folded = prefs.folded.map(id => id === from ? to : change(id))
   remember()
 }
 // Incoming changes go through the same validated, atomic save path.

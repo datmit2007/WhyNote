@@ -46,9 +46,18 @@ export function scopePages(state, pages) {
   const known = new Set([...state.exclude, ...state.links.map(o => o.path)])
   return pages.filter(p => !known.has(p) && state.rules.some(r => under(p, r.root)))
 }
+export function sharedScope(state, path, folder = false) {
+  const rule = state.rules?.find(r => !r.root) ||
+    state.rules?.find(r => (folder && path === r.root) || under(path, r.root))
+  if (!rule) return
+  return !rule.root ? { kind: 'notebook' } :
+    { kind: 'folder', root: rule.keep ? rule.root : null }
+}
+
 export function summary(state) {
   return state.links.map(l => ({
     id: l.id, key: l.key, name: label(l), keep: l.keep, tag: l.tag,
+    scope: sharedScope(state, l.path),
     ack: l.ack, problem: !!l.problem, dirty: l.synced !== l.tag,
   }))
 }

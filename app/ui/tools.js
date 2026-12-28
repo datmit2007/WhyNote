@@ -28,13 +28,6 @@ import {
   canRedo,
 } from './drawing.js'
 import { exportDialog } from './pdf.js'
-const smoothing = { raw: 'Off', balanced: 'Natural', strong: 'Steady' }
-function smoothingOptions(parent) {
-  segments(parent, smoothing, prefs.smoothing, (k) => {
-    prefs.smoothing = k
-    remember()
-  })
-}
 const themes = ['Default', 'Typewriter', 'Crimson', 'Lavender']
 export function appearance() {
   document.body.dataset.theme = prefs.theme
@@ -115,17 +108,11 @@ export function settings(start = 'Appearance') {
         prefs.theme === 'Default' ? (isIPad ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
       ).id = 'fontInfo'
     } else if (key === 'Pen') {
-      const row = choice(
-        area,
-        'Smoothing',
-        'Reduces small hand movements without changing existing ink.'
-      )
-      smoothingOptions(row)
       toggle(
         choice(
           area,
           'Hold to shape',
-          'Pause at the end of a line, circle, rectangle or √ for 0.45 seconds.'
+          'Hold for 0.45 s, then drag to adjust the shape before lifting.'
         ),
         prefs.holdShape,
         (v) => {
@@ -187,7 +174,7 @@ export function settings(start = 'Appearance') {
       }
       choice(
         area,
-        isIPad ? 'WhyNote 1.0 · iPad' : 'WhyNote 1.0 · Windows',
+        isIPad ? 'WhyNote 1.1 · iPad' : 'WhyNote 1.1 · Windows',
         'Stored locally. Each .wnote includes the ink and images for one page.'
       )
     } else {
@@ -198,6 +185,7 @@ export function settings(start = 'Appearance') {
         ['Rename', 'F2'],
         ['Undo / redo', 'Ctrl + Z / Ctrl + Y'],
         ['Pen / highlight / erase', 'P / H / E'],
+        ['Lasso select', 'Q'],
         ['Select / delete selection', 'V / Delete'],
         ['Click a line / place free text', 'T / Shift + T'],
         ['Finish typing / cancel', 'Ctrl + Enter / Esc'],
@@ -249,8 +237,6 @@ function eraserOptions(p) {
 }
 function weights(p, type) {
   if (type === 'pen') {
-    p.append(el('small', '', 'Smoothing'))
-    smoothingOptions(p)
     p.append(el('small', '', 'Hold to shape'))
     segments(p, { off: 'Off', on: 'On' }, prefs.holdShape ? 'on' : 'off', (k) => {
       prefs.holdShape = k === 'on'
@@ -322,7 +308,12 @@ export function tools() {
     ['text', 'Text · T', 'Type'],
   ]) {
     const fill =
-      type === 'text'
+      type === 'select'
+        ? p => options(p, [
+            ['Select and move', () => choose('select'), 'MousePointer2', tool === 'select', 'V'],
+            ['Lasso select', () => choose('lasso'), 'Lasso', tool === 'lasso', 'Q'],
+          ])
+        : type === 'text'
         ? (p) =>
             options(p, [
               ['On lines', () => choose('ruled'), 'AlignJustify', tool === 'ruled', 'T'],
@@ -338,7 +329,7 @@ export function tools() {
       label,
       symbol,
       () => {
-        if ((tool === type || (type === 'text' && tool === 'ruled')) && fill) popup(b, fill)
+        if ((tool === type || (type === 'select' && tool === 'lasso') || (type === 'text' && tool === 'ruled')) && fill) popup(b, fill)
         else choose(type === 'text' ? 'ruled' : type)
       },
       fill
@@ -384,8 +375,15 @@ export function tools() {
   window.addEventListener('tools', () => {
     $('undo').disabled = !canUndo()
     $('redo').disabled = !canRedo()
+    const select = $('select'), lasso = tool === 'lasso'
+    if (select.dataset.lasso !== String(lasso)) {
+      select.dataset.lasso = lasso
+      select.replaceChildren(icon(lasso ? 'Lasso' : 'MousePointer2', 17))
+      select.dataset.tip = lasso ? 'Lasso select · Q' : 'Select and move · V'
+      select.setAttribute('aria-label', select.dataset.tip)
+    }
     for (const b of nav.querySelectorAll('[data-mode]')) {
-      const active = b.dataset.mode === (tool === 'ruled' ? 'text' : tool)
+      const active = b.dataset.mode === (tool === 'ruled' ? 'text' : lasso ? 'select' : tool)
       b.classList.toggle('sel', active)
       b.setAttribute('aria-pressed', active)
     }

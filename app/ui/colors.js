@@ -1,4 +1,4 @@
-import { $, el, button, hide, segments, icon } from './ui.js'
+import { $, el, button, hide, fitPalette, segments, icon } from './ui.js'
 import { prefs, remember } from './store.js'
 import { tool, choose, inkColor } from './drawing.js'
 
@@ -173,8 +173,8 @@ export function palette(p) {
       })
       input.onkeydown = wrapEscape(input.onkeydown, cancel)
       render()
-      input.focus()
-      input.scrollIntoView({ block: 'nearest' })
+      input.focus({ preventScroll: true })
+      if (!fitPalette()) input.scrollIntoView({ block: 'nearest' })
     },
     16
   )

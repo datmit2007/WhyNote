@@ -5,7 +5,7 @@ import { respond, reconcile, push, media, combine } from './exchange.js'
 import { chooseName, plan, scopePages, summary, unlink } from './links.js'
 import {
   settings, byID, changed, snapshot, check, retry, fileTask, sharePage, receivePage, write,
-  history, checkpoint, renameLinked, ensureFolder, folders, backup, initFiles,
+  history, checkpoint, receiveFolderMove, renameLinked, ensureFolder, folders, backup, initFiles,
 } from './syncFiles.js'
 
 export const state = {
@@ -72,8 +72,28 @@ export function paused() { return settings().paused || state.remotePaused }
 function manifest() {
   const cfg = settings()
   if (cfg.paused || cfg.disconnected) return { paused: cfg.paused, disconnected: cfg.disconnected }
+  // Drop queued names if sharing stopped before reconnection. Walk backward
+  // so a sequence of offline renames still reaches the original folder.
+  if (cfg.folderMoves.length) {
+    const roots = new Set(cfg.peerFolders)
+    const keep = new Set()
+    for (const move of [...cfg.folderMoves].reverse()) {
+      const path = move.to
+      if (roots.has(move.from) || roots.has(path) ||
+          cfg.links.some(l => l.keep && l.path.startsWith(path + '/')) ||
+          cfg.rules.some(r => r.keep && (!r.root || r.root === path || path.startsWith(r.root + '/')))) {
+        keep.add(move.id)
+        roots.add(move.from)
+      }
+    }
+    if (keep.size !== cfg.folderMoves.length) {
+      cfg.folderMoves = cfg.folderMoves.filter(m => keep.has(m.id))
+      changed()
+    }
+  }
   return {
     links: summary(cfg), removed: cfg.removed, folders: folders(),
+    moves: cfg.folderMoves, receipts: cfg.receipts,
     // A name collision can block an incoming page before it has a link.
     problems: [...state.issues.keys()],
   }
@@ -95,6 +115,10 @@ function readManifest(message) {
     const l = byID(peer.id)
     if (!l || cfg.removed.includes(peer.key)) continue
     l.remoteIssue ||= peer.problem
+    if (JSON.stringify(l.remoteScope) !== JSON.stringify(peer.scope)) {
+      l.remoteScope = peer.scope
+      store.remember()
+    }
     if (!isIPad && peer.dirty) l.synced = null
     if (!isIPad && peer.ack === l.tag && !peer.dirty && l.synced !== l.tag) {
       l.synced = l.tag
@@ -103,13 +127,35 @@ function readManifest(message) {
   }
   signal()
 }
-async function fillFolders(list) {
-  const missing = list?.filter(f => !store.library.folders.includes(f)) || []
-  if (!missing.length) return
-  await fileTask(async () => {
-    for (const f of missing.slice(0, 20)) await ensureFolder(f)
-    window.dispatchEvent(new Event('foldersUpdated'))
-  })
+async function fillFolders(message) {
+  const cfg = settings()
+  const list = message.folders || []
+  const outstanding = cfg.folderMoves.filter(m => !message.receipts?.includes(m.id))
+  if (outstanding.length !== cfg.folderMoves.length) {
+    cfg.folderMoves = outstanding
+    changed()
+  }
+  const moves = (message.moves || []).filter(m => !cfg.receipts.includes(m.id))
+  // Until the other side confirms a rename it may still list the old root.
+  const stale = f => outstanding.some(m => f === m.from || f.startsWith(m.from + '/'))
+  const missing = () => list.filter(f => !stale(f) && !store.library.folders.includes(f))
+  if (moves.length || missing().length) {
+    await fileTask(async () => {
+      for (const move of moves) {
+        await receiveFolderMove(move, message.links)
+        cfg.receipts.push(move.id)
+        changed()
+      }
+      for (const f of missing().slice(0, 20)) await ensureFolder(f)
+      window.dispatchEvent(new Event('foldersUpdated'))
+    })
+  }
+  const receipts = cfg.receipts.filter(id => message.moves?.some(m => m.id === id))
+  if (receipts.length !== cfg.receipts.length || !equal(cfg.peerFolders, list)) {
+    cfg.receipts = receipts
+    cfg.peerFolders = list
+    changed()
+  }
 }
 function problem(peer, error) {
   if (error === retry) return
@@ -175,7 +221,7 @@ async function serve(message) {
   contact()
   if (message.op === 'hello') {
     readManifest(message)
-    if (!paused()) await fillFolders(message.folders)
+    if (!paused()) await fillFolders(message)
     return wire('hello', manifest())
   }
   if (paused() || serving) throw retry
@@ -255,7 +301,7 @@ async function syncPage(l, peer) {
   if (l && pending.has(l.id)) return accept(l)
   if (!peer) {
     const data = await fileTask(() => snapshot(l))
-    const offer = summary({ links: [l] })[0]
+    const offer = summary({ links: [l], rules: settings().rules })[0]
     // The PC may receive this page while a later stroke is in progress.
     const files = media(data.doc, data.assets)
     const ack = await send('offer', { peer: offer, data: { doc: data.doc, assets: files } })
@@ -316,7 +362,7 @@ async function round() {
   checkDevice(remote)
   readManifest(remote)
   if (paused() || state.selecting) return
-  await fillFolders(remote.folders)
+  await fillFolders(remote)
   const offered = remote.links.filter(o => !cfg.removed.includes(o.key))
   const tasks = plan(cfg.links, offered, store.path)
     .filter(({ link, peer }) => !link?.remoteIssue && !state.issues.has((link || peer).id))
@@ -427,7 +473,7 @@ export async function disconnect(forget = false) {
     state.issues.clear()
     duplicates.clear()
     pending.clear()
-    Object.assign(cfg, { peer: null, name: '', paused: false, links: [], rules: [], removed: [], exclude: [] })
+    Object.assign(cfg, { peer: null, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [] })
     phase('idle')
   }
   await store.syncPrefs()

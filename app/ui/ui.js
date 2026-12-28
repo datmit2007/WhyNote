@@ -173,7 +173,18 @@ document.addEventListener(
   },
   true
 )
-window.addEventListener('resize', hide)
+// The iPad keyboard resizes the entire web view when a colour field
+// receives focus. Keep the editor and its draft alive through that resize.
+export function fitPalette() {
+  if (!isIPad || pop.hidden || !pop.querySelector('.colorMenu .colorField')) return false
+  const r = owner.getBoundingClientRect()
+  pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, r.bottom + 4)) + 'px'
+  pop.style.left = Math.max(5, Math.min(innerWidth - pop.offsetWidth - 6, r.left + (r.width - pop.offsetWidth) / 2)) + 'px'
+  const input = pop.querySelector('input')
+  if (input) input.scrollIntoView({ block: 'nearest' })
+  return true
+}
+window.addEventListener('resize', () => { if (!fitPalette()) hide() })
 export function popup(b, fill, pos) {
   hide()
   owner = b
