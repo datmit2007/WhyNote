@@ -223,10 +223,11 @@ export async function flush() {
   }
 }
 $('saveState').onclick = () => flush()
-export async function copyPage(id) {
-  const copy = { ...doc, id: crypto.randomUUID(), createdAt: new Date().toISOString() }
-  await create(id, { doc: copy, assets })
-  if (error) {
+export async function copyPage(id, source = path) {
+  const data = source === path ? { doc, assets } : validate(await host('read', { path: source }))
+  const copy = { ...data.doc, id: crypto.randomUUID(), createdAt: new Date().toISOString() }
+  await create(id, { doc: copy, assets: data.assets })
+  if (source === path && error) {
     saved = revision
     error = null
   }

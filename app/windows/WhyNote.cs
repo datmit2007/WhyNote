@@ -11,6 +11,12 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Map = System.Collections.Generic.Dictionary<string,object>;
 
+[assembly: AssemblyTitle("WhyNote")]
+[assembly: AssemblyProduct("WhyNote")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.11")]
+[assembly: AssemblyInformationalVersion("1.0")]
+
 static class Program {
     public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool SetDllDirectory(string path);

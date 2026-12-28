@@ -28,7 +28,8 @@ function paint(node, key, text = '') {
   node.dataset.sync = key
   node.replaceChildren(icon(symbols[key], node === $('wifi') ? 18 : 14))
   if (text) node.append(el('span', '', text))
-  node.title = labels[key]
+  node.dataset.tip = labels[key]
+  node.setAttribute('aria-label', node.id === 'syncStatus' ? 'Sync status · ' + text : labels[key])
 }
 export function markPage(row) {
   if (!settings()) return
@@ -226,8 +227,13 @@ async function connect(scan) {
     ok.click()
   } catch (e) { body.append(el('p', 'alert', e.message)) }
 }
-export function scope(folder = null) {
-  const cfg = settings(), selected = store.path, dir = folder ?? store.parent(selected)
+export function pageSync(id) {
+  if (id === store.path || !settings().peer) return wifi()
+  const link = byPath(id)
+  return link ? stopLink(link) : scope(null, id)
+}
+export function scope(folder = null, selected = store.path) {
+  const cfg = settings(), dir = folder ?? store.parent(selected)
   if (!cfg?.peer) return wifi()
   const { body, submit } = modal('Share with ' + cfg.name)
   let choice = 'page', keep = cfg.keep
@@ -262,6 +268,8 @@ export function scope(folder = null) {
   body.append(description)
   start = submit('Start sync', async () => {
     const list = pages()
+    if (choice === 'page' && !store.library.pages.includes(selected))
+      throw Error('Page moved. Choose it again.')
     // Start a scope as a group. A single invalid page must not leave the
     // rest shared without the user knowing what succeeded.
     const previous = [...cfg.links], exclusions = [...cfg.exclude]

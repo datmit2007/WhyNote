@@ -62,8 +62,10 @@ async function test() {
     })
     await p.addInitScript(() => {
       const bus = new EventTarget()
+      window.chrome ||= {}
       window.chrome.webview = {
         addEventListener: bus.addEventListener.bind(bus),
+        dispatchEvent: bus.dispatchEvent.bind(bus),
         postMessage: async (m) => {
           const reply = await window.testHost(m)
           bus.dispatchEvent(new MessageEvent('message', { data: { seq: m.seq, ...reply } }))
@@ -113,6 +115,8 @@ async function test() {
     assert.equal(await p.locator('#zoom').innerText(), '100%')
     assert.equal(await p.locator('#canvas image').getAttribute('width'), '1014')
     assert.equal((await p.locator('#canvas image').boundingBox()).width, 1014)
+    if (process.env.WHYNOTE_NAV)
+      return await require('./navigation.cjs')({ p, click, wait, flush, errors })
     if (process.env.WHYNOTE_COLORS)
       return await require('./colors.cjs')({ p, click, hover, shot, wait, go, flush })
     if (process.env.WHYNOTE_RULED)

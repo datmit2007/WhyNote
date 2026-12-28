@@ -1,5 +1,5 @@
 import { $, el, button, choice, segments, toggle, modal, toast, host, isIPad } from './ui.js'
-import { path, doc, title, flush } from './store.js'
+import { path, doc, title, flush, assets, validate } from './store.js'
 import {
   W as minWidth,
   HEAD,
@@ -8,7 +8,8 @@ import {
   sheetStyle,
   svg,
   art,
-  extent,
+  pageBounds,
+  lightSheet,
 } from './drawing.js'
 
 export function paginate(items, limit, length, heading = 0) {
@@ -40,6 +41,16 @@ export function paginate(items, limit, length, heading = 0) {
   return parts
 }
 export function exportDialog() {
+  return previewPage(path, doc, assets)
+}
+// The selected sidebar page need not be the active editor. Keep the preview
+// tied to its own document, media and dimensions even if a sync arrives.
+export async function exportPage(id) {
+  if (id === path) return exportDialog()
+  const data = validate(await host('read', { path: id }))
+  previewPage(id, data.doc, data.assets, data.createdAt)
+}
+function previewPage(id, page, files, createdAt) {
   const { body, submit } = modal('Export PDF', true)
   const preview = el('div'),
     settings = el('article'),
@@ -55,12 +66,14 @@ export function exportDialog() {
     height = 297,
     index = 0,
     breaks
-  const W = contentWidth()
+  const bounds = pageBounds(page.items)
+  const W = contentWidth(bounds.rightmost)
+  const paper = sheetStyle(page.paper)
+  const light = lightSheet(paper)
   const margin = 10
   const units = () => W / (width - 2 * margin)
   function sheet(i) {
-    const paper = sheetStyle(),
-      ratio = units(),
+    const ratio = units(),
       w = width * ratio,
       h = height * ratio,
       pad = margin * ratio
@@ -73,7 +86,7 @@ export function exportDialog() {
     })
     output.append(svg('rect', { width: w, height: h, fill: white ? '#ffffff' : paper.paper }))
     if (i === 0) {
-      const fg = white ? '#171717' : getComputedStyle($('pageTitle')).color
+      const fg = white ? '#171717' : light ? '#202020' : '#eeeeee'
       const text = (y, size, label, alpha = 1) => {
         const node = svg('text', {
           x: pad + 41,
@@ -86,12 +99,12 @@ export function exportDialog() {
         node.textContent = label
         output.append(node)
       }
-      const label = title(path)
+      const label = title(id)
       text(46, 24, label.length > 59 ? label.slice(0, 57) + '…' : label)
       output.append(
         svg('path', { d: 'M' + (pad + 41) + ' ' + (pad + 58) + 'h285', stroke: fg, opacity: 0.32 })
       )
-      text(79, 13, headingParts().join('     '), 0.75)
+      text(79, 13, headingParts(page.createdAt || createdAt || null).join('     '), 0.75)
     }
     const frame = svg('svg', {
       x: pad,
@@ -123,12 +136,12 @@ export function exportDialog() {
         svg('path', { d: 'M40 ' + start + 'V' + end, stroke: white ? '#e4b7b3' : paper.edge })
       )
     }
-    for (const o of doc.items)
-      if (o.y + o.h + 25 >= start && o.y - 25 < end) frame.append(art(o, white))
+    for (const o of page.items)
+      if (o.y + o.h + 25 >= start && o.y - 25 < end) frame.append(art(o, white, files, light))
     return output
   }
   function update() {
-    breaks = paginate(doc.items, (height - 2 * margin) * units(), extent(), HEAD)
+    breaks = paginate(page.items, (height - 2 * margin) * units(), bounds.lowest, HEAD)
     index = Math.min(index, breaks.length - 1)
     preview.replaceChildren(sheet(index), pager)
     counter.textContent = index + 1 + ' / ' + breaks.length
@@ -147,7 +160,7 @@ export function exportDialog() {
   settings.append(el('h3', '', 'PDF file'))
   name.type = 'text'
   name.maxLength = 95
-  name.value = title(path)
+  name.value = title(id)
   name.setAttribute('aria-label', 'File name')
   const field = el('div', 'choice')
   field.append(name, el('span', '', '.pdf'))
@@ -169,7 +182,7 @@ export function exportDialog() {
   choice(settings, 'Save to', 'Exports / Existing files are never overwritten.')
   update()
   submit('Export PDF', async () => {
-    await flush()
+    if (id === path) await flush()
     const file = name.value.trim().replace(/\.pdf$/i, '')
     if (!file || /[\\/]/.test(file)) throw Error('Enter a valid file name.')
     const css = el('style', '', '@page {size:' + width + 'mm ' + height + 'mm;margin:0}')

@@ -2,6 +2,7 @@ import { host, $, isIPad, toast } from './ui.js'
 import * as store from './store.js'
 import { busy, redrawRemote } from './drawing.js'
 import { label, safePath, samePath, uniquePath, moveLinks, under, unlink } from './links.js'
+import { incomingSteps, receivedStrokes, rememberStrokes } from './remoteUndo.js'
 import { combine } from './exchange.js'
 
 export const retry = new Error('Editor busy')
@@ -81,18 +82,21 @@ export async function snapshot(l) {
   if (data.doc.id !== l.id) throw Error('A different page now occupies this location.')
   return { ...data, tag, name: label(l) }
 }
-export async function write(l, data, expected) {
+export async function write(l, data, expected, previous) {
   check(l, expected)
   if (data.doc.id !== l.id) throw Error('Different page.')
   store.validate(data)
   if (store.path === l.path) {
+    const before = store.doc
     store.applyRemote(data)
     const tag = l.tag
-    redrawRemote()
+    redrawRemote(before)
     await store.flush()
     return tag
   }
   await host('save', { path: l.path, ...subset(data.doc, data.assets) })
+  if (!isIPad && previous)
+    rememberStrokes(l.id, receivedStrokes(previous).concat(incomingSteps(previous, data.doc)))
   l.tag = uuid()
   changed()
   return l.tag

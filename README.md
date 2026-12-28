@@ -1,13 +1,25 @@
-# WhyNote · Windows x64
+# WhyNote 1.0 · Windows and iPad
 
-[Download the latest Windows Wi-Fi preview](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-preview.zip) while signed in to GitHub. Extract the entire ZIP to a writable folder and open **WhyNote.exe**. This preview uses .NET Framework 4.8 and WebView2. For an upgrade, close WhyNote and back up the existing folder. Copy the new executable, app/ui and app/lib into the existing folder. Keep Notes, app/workspace.json and app/paired.dat (if present) in place.
+**[Download WhyNote 1.0 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.0.zip)** · Build 11
 
-## Wi-Fi preview · Build 10
+Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNote.exe**. Windows requires .NET Framework 4.8 and WebView2.
 
-1. Update both devices to Build 10. On the same private Wi-Fi, open **Wi-Fi** beside the bookmark on Windows and choose **Show QR code**. On iPad choose **Wi-Fi → Scan QR code**. Keep the invitation private. Pairing by itself shares no pages.
+**Updating from a preview** — Close WhyNote and back up the existing folder. Copy only `WhyNote.exe`, `app/ui` and `app/lib` into that folder, replacing the matching files. Keep `Notes`, `Exports`, `app/workspace.json` and `app/paired.dat` in place. Open the updated executable there to keep your notebook and pairing.
+
+**iPad** — Open `ipad/WhyNote.xcodeproj` on a Mac, choose your signing team and iPad, and run the WhyNote scheme. Use the same signing team and bundle ID to update in place. Development builds need to be signed again when their provisioning profile expires.
+
+## What changed in 1.0
+
+- Hold a page, tab or folder for half a second to open its menu. Right-click works too. Export or copy a different page without first switching to it.
+- Renaming and moving pages keeps Back and Forward available. Esc closes search without changing the active tool.
+- On Windows, **Ctrl+Z** undoes a received Pencil stroke. **Ctrl+Y** restores it. Both edits sync back to iPad. Wait for **Synced** before undoing a stroke that was just written on another device. The initial page transfer establishes a baseline. Undo history lives in memory during the session.
+
+## Local Wi-Fi sync
+
+1. Update both devices to WhyNote 1.0. If the devices are already paired, keep the current pairing. On the same private Wi-Fi, open **Wi-Fi** beside the bookmark on Windows and choose **Show QR code**. On iPad choose **Wi-Fi → Scan QR code**. Keep the invitation private. Pairing by itself shares no pages.
 2. On either device, open the page you want, choose **Wi-Fi → Share…** and select **This page**, **This folder** (inside a folder) or **Entire notebook**. Review the scope and **Keep folder structure**, then choose **Start sync**. Open the received page from the sidebar. Folder and notebook shares also include new pages created there on the device that selected the scope.
 3. Both copies are editable. Switch tabs freely. **Saved** means the local file was written. **Synced** means the other device has caught up. Use **Manage sharing** to check other pages. **Pause sync** is temporary. **Stop syncing this page** keeps both local copies.
-4. Keep both apps running and WhyNote visible on iPad. Independent edits merge after reconnection. If the same object was changed differently, use **Review changes** on the indicated device. Keep a backup of important notes while testing this preview.
+4. Keep both apps running and WhyNote visible on iPad. Independent edits merge after reconnection. If the same object was changed differently, use **Review changes** on the indicated device. Keep a separate backup of important notes.
 
 One Windows installation and one iPad can pair at a time. No account or internet connection is required to sync. See [testing and recovery](shared/README.md) for current limits.
 
@@ -40,9 +52,11 @@ One Windows installation and one iPad can pair at a time. No account or internet
 - WhyNote saves automatically after edits, when changing pages and on exit. **Ctrl+S** saves immediately. Check for **Saved**. If a file changed elsewhere, use **Save a copy**. Close the app before reorganizing files in Explorer.
 - Each **Notes/** subfolder is a real folder. Each **.wnote** is a ZIP with **page.json** and embedded PNG or JPEG images in **media/**. Strokes use SVG paths relative to each object's origin. Note coordinates are independent of screen zoom. The image limit is 32 MB per image and 100 MB per page.
 - Double-click a local .wnote in Explorer with WhyNote set as its opener. A page under Notes opens in place. For other files, confirm a name to import an editable copy.
-- Drag a .wnote into WhyNote to import a copy. Existing page names and drawings are kept. Tabs, per-page positions and preferences live in **app/workspace.json**. WhyNote currently stores files locally on Windows.
+- Drag a .wnote into WhyNote to import a copy. Existing page names and drawings are kept. Tabs, per-page positions and preferences live in **app/workspace.json**. Both devices store their files locally.
 
 ## Source
+
+The `main` branch contains both platforms. The `windows-1.0` branch holds the ready-to-run Windows package. The older development branches are retained for reference.
 
 - **app/ui/** contains the interface, drawing tools, stroke filter and PDF layout. **app/windows/** contains the C# host and file handling. Close WhyNote before running **app/windows/build.ps1** to rebuild the executable. To regenerate the icon resources after editing the mark, run **node app/windows/icon.cjs** with sharp installed before rebuilding.
 - **app/lib/** contains the WebView2 SDK runtime files and licenses for WebView2, Lucide and iA Writer Quattro. Keep personal references in **app/design/** private.

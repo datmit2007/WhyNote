@@ -55,7 +55,7 @@ export async function device(ipad = false) {
     close() { rmSync(dir, { recursive: true, force: true }); delete globalThis[name] },
   }
   const preamble = "const env=globalThis['" + name + "'],{window,document,setInterval,setTimeout}=env,Date={now:()=>env.time}\n"
-  for (const file of ['sync', 'identity', 'links', 'exchange', 'peer', 'syncFiles', 'store']) {
+  for (const file of ['sync', 'remoteUndo', 'identity', 'links', 'exchange', 'peer', 'syncFiles', 'store']) {
     const code = readFileSync(new URL('../ui/' + file + '.js', import.meta.url), 'utf8')
     writeFileSync(join(dir, file + '.js'), (file === 'peer' ? preamble : preamble.replace(',Date={now:()=>env.time}', '')) + code)
   }
