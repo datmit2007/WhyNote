@@ -82,7 +82,7 @@ aside.closing { position: absolute; inset: 0 auto 0 0; pointer-events: none; }
   left: calc(var(--scale) * 41px - 0.5px);
   width: calc(var(--scale) * var(--write) - 1px);
 }
-.tab, #tree .row { touch-action: manipulation; }
+.tab, #tree .row { touch-action: manipulation; -webkit-touch-callout: none; }
 .tab:not(.sel) button { visibility: hidden; pointer-events: none; }
 .tab:active, #tree .page:active { background: var(--sel); }
 .syncAction, .syncHeading button, .syncRow button { min-height: 42px; }

@@ -40,6 +40,8 @@ button {
   flex: none;
 }
 button:hover,
+.row[aria-expanded=true],
+.tab[aria-expanded=true],
 .row:hover,
 .tab:hover {
   background: var(--hover);

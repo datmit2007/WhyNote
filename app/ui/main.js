@@ -30,9 +30,10 @@ import {
   addImage,
 } from './drawing.js'
 import { tools, settings, focus, appearance } from './tools.js'
-import { exportDialog } from './pdf.js'
+import { exportDialog, exportPage } from './pdf.js'
 import { example } from './sample.js'
-import { wifi, setupWifi, markPage, scope } from './wifi.js'
+import { wifi, setupWifi, markPage, scope, pageSync } from './wifi.js'
+import { mapped, uniquePath } from './links.js'
 import { settled } from './syncFiles.js'
 import { copySelection, pasteSelection } from './clipboard.js'
 
@@ -42,6 +43,12 @@ let starred = false,
   switching = false
 const previous = [],
   next = []
+// Renames from either device should keep Back and Forward usable.
+window.addEventListener('notebookMove', ({ detail: { from, to, folder } }) => {
+  for (const stack of [previous, next])
+    for (const [i, id] of stack.entries()) stack[i] = mapped(id, from, to, folder)
+  if (folder && nextFolder) nextFolder = nextFolder === from ? to : mapped(nextFolder, from, to, true)
+})
 const sort = (a, b) => a.localeCompare(b, 'en', { numeric: true }) * (reverse ? -1 : 1)
 const exists = (id) => library.pages.includes(id)
 let sideMotion, pageMotion
@@ -116,6 +123,7 @@ function tree(draft) {
             ],
             e
           )
+        bindPress(row)
         if (isIPad) {
           const more = button(row, 'Folder options', 'EllipsisVertical', (e) => {
             e.stopPropagation()
@@ -142,9 +150,10 @@ function tree(draft) {
       row.dataset.tip = id
       row.dataset.note = id
       markPage(row)
-      pageTap(row, id)
+      row.onclick = () => go(id)
       if (prefs.stars.includes(id)) row.append(icon('Bookmark', 13))
       row.oncontextmenu = (e) => pageMenu(row, id, e)
+      bindPress(row)
       node.append(row)
     }
   }
@@ -152,24 +161,64 @@ function tree(draft) {
   if (!root.children.length)
     root.append(el('small', 'caption', flat ? 'No matching pages.' : 'Choose + to create a page.'))
 }
-// WebKit can consume the first tap revealing hover-only controls. Use
-// the original row and a short tap, leaving scroll and long press alone.
-function pageTap(row, id) {
-  row.onclick = () => { if (row.isConnected) go(id) }
-  if (!isIPad) return
-  let start
-  row.onpointerdown = e => {
-    start = e.isPrimary && e.pointerType === 'touch' && !e.target.closest('input,button')
-      ? { x: e.clientX, y: e.clientY, t: e.timeStamp, id: e.pointerId } : null
+// Keep native scrolling. Only a stationary primary press opens the menu.
+// A hold must consume the following click, including a WebKit synthetic tap.
+let cancelPress
+document.addEventListener('pointerdown', () => cancelPress?.(), true)
+window.addEventListener('blur', () => cancelPress?.())
+window.addEventListener('scroll', () => cancelPress?.(), true)
+function bindPress(row) {
+  const activate = row.onclick, show = row.oncontextmenu
+  let press, suppress = false
+  const cancel = () => {
+    if (!press) return
+    clearTimeout(press.timer)
+    press = null
+    suppress = true
+    cancelPress = null
   }
-  row.onpointercancel = () => { start = null }
+  row.onpointerdown = e => {
+    if (e.target.closest('input,button') || e.button !== 0 || !e.isPrimary) return
+    suppress = false
+    const x = e.clientX, y = e.clientY
+    press = { x, y, id: e.pointerId }
+    cancelPress = cancel
+    if (e.isTrusted && !row.hasPointerCapture(e.pointerId))
+      row.setPointerCapture(e.pointerId)
+    press.timer = setTimeout(() => {
+      cancel()
+      if (!row.isConnected || document.hidden || $('inlineName')) return
+      const rect = row.getBoundingClientRect()
+      show(row.classList.contains('tab')
+        ? { x: rect.left, y: rect.bottom + 4 }
+        : { x: rect.right + 5, y: rect.top })
+    }, 500)
+  }
+  row.onpointermove = e => {
+    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 9)
+      cancel()
+  }
+  row.onlostpointercapture = row.onpointercancel = e => {
+    if (press?.id === e.pointerId) cancel()
+  }
   row.onpointerup = e => {
-    const first = start
-    start = null
-    if (!first || e.pointerId !== first.id || e.timeStamp - first.t > 450 ||
-        Math.hypot(e.clientX - first.x, e.clientY - first.y) > 9) return
-    e.preventDefault()
-    go(id)
+    if (press?.id !== e.pointerId) return
+    cancel()
+    if (e.pointerType === 'touch') {
+      e.preventDefault()
+      if (row.isConnected) activate()
+    } else suppress = false
+  }
+  row.onclick = () => {
+    if (!row.isConnected || suppress) return
+    activate()
+  }
+  row.oncontextmenu = e => {
+    if (e.target?.closest('input')) return
+    e.preventDefault?.()
+    if (suppress && e.pointerType === 'touch') return
+    cancel()
+    show(e)
   }
 }
 function renderNav() {
@@ -182,7 +231,7 @@ function renderNav() {
     const t = el('div', 'tab' + (path === id ? ' sel' : ''))
     t.dataset.tip = id
     t.append(el('span', '', title(id)))
-    pageTap(t, id)
+    t.onclick = () => go(id)
     t.onmousedown = (e) => {
       if (e.button === 1 && !e.target.closest('input')) {
         e.preventDefault()
@@ -191,6 +240,7 @@ function renderNav() {
     }
     if (!isIPad) t.ondblclick = () => rename(id, false, t.querySelector('span'))
     t.oncontextmenu = (e) => pageMenu(t, id, e)
+    bindPress(t)
     button(
       t,
       'Close tab',
@@ -228,6 +278,7 @@ async function go(id, direction = 0) {
       finish()
       view.inert = true
       await load(id)
+      if (direction) (direction === -1 ? previous : next).pop()
       if (last && exists(last)) (direction === -1 ? next : previous).push(last)
       if (!direction) next.length = 0
       prefs.current = id
@@ -300,7 +351,6 @@ async function move(id, to, folder = false) {
   relocate(id, to, folder)
   await scan()
   reveal(to)
-  previous.length = next.length = 0
   renderNav()
 }
 let pendingRename
@@ -354,6 +404,7 @@ function rename(id = path, folder = false, label = $('crumb').querySelector('b')
   input.onkeydown = (e) => {
     e.stopPropagation()
     if (e.isComposing || input.readOnly) return
+    if (e.isComposing) return
     if (e.key === 'Escape' || e.key === 'Enter') {
       e.preventDefault()
       if (e.key === 'Escape') close()
@@ -398,7 +449,8 @@ function remove(id, folder = false) {
       for (const k of ['tabs', 'stars']) prefs[k] = prefs[k].filter(exists)
       delete prefs.positions[id]
       delete prefs.horizontal[id]
-      previous.length = next.length = 0
+      for (const stack of [previous, next])
+        for (let i = stack.length - 1; i >= 0; i--) if (!exists(stack[i])) stack.splice(i, 1)
       if (!library.pages.length) await create('New page')
       await go(path || prefs.tabs.at(-1) || library.pages[0])
     },
@@ -406,6 +458,9 @@ function remove(id, folder = false) {
   )
 }
 function pageMenu(b, id, pos) {
+  const linked = prefs.wifi?.links.some(l => l.path === id)
+  const syncLabel = id === path || !prefs.wifi?.peer ? 'Wi-Fi sync…' :
+    linked ? 'Stop syncing this page…' : 'Share via Wi-Fi…'
   menu(
     b,
     [
@@ -414,7 +469,7 @@ function pageMenu(b, id, pos) {
         () => rename(id, false, b.querySelector('span') || undefined),
         'SquarePen',
         false,
-        'F2',
+        isIPad || id !== path ? '' : 'F2',
       ],
       [prefs.stars.includes(id) ? 'Remove bookmark' : 'Bookmark', () => star(id), 'Bookmark'],
       [
@@ -432,31 +487,24 @@ function pageMenu(b, id, pos) {
           ),
         'FolderInput',
       ],
-      ...(id === path
-        ? [
-            [
-              'Wi-Fi sync…',
-              () => wifi(),
-              'Wifi',
-            ],
-            [
-              'Save a copy',
-              () =>
-                promptName('Save a copy', title(id) + ' (2)', async (n) => {
-                  const to = join(parent(id), n)
-                  await copyPage(to)
-                  await go(to)
-                }),
-              'Copy',
-            ],
-            ...(isIPad ? [['Share .wnote…', async () => {
-              finish()
-              await flush()
-              await host('sharePage', { path: id })
-            }, 'FileDown']] : []),
-            ['Export PDF', exportDialog, 'FileDown'],
-          ]
-        : []),
+      [syncLabel, () => pageSync(id), 'Wifi'],
+      ['Save a copy', () => {
+        if (id === path) finish()
+        const name = title(uniquePath(id, library.pages))
+        promptName('Save a copy', name, async n => {
+          const to = join(parent(id), n)
+          await settled()
+          await copyPage(to, id)
+          await go(to)
+        })
+      }, 'Copy'],
+      ...(isIPad ? [['Share .wnote…', async () => {
+        if (id === path) { finish(); await flush() }
+        await host('sharePage', { path: id })
+      }, 'FileDown']] : []),
+      ['Export PDF', () => exportPage(id), 'FileDown'],
+      ...(b.classList.contains('tab') && prefs.tabs.length > 1
+        ? [['Close tab', () => closeTab(id), 'X']] : []),
       null,
       ['Delete page', () => remove(id), 'Trash2'],
     ],
@@ -515,8 +563,8 @@ function browse() {
   ])
     add('system', id, label, symbol, () => host(id), 15)
 
-  const back = add('path', 'back', 'Back', 'ArrowLeft', () => go(previous.pop(), -1))
-  const forward = add('path', 'forward', 'Forward', 'ArrowRight', () => go(next.pop(), 1))
+  const back = add('path', 'back', 'Back', 'ArrowLeft', () => go(previous.at(-1), -1))
+  const forward = add('path', 'forward', 'Forward', 'ArrowRight', () => go(next.at(-1), 1))
   $('path').prepend(back, forward)
   $('crumb').ondblclick = () => rename()
   $('pageTitle').onclick = () => rename(path, false, $('pageTitle'))
@@ -527,7 +575,7 @@ function browse() {
   add('path', 'wifi', 'Wi-Fi sync', 'Wifi', () => wifi())
   add('path', 'pin', 'Bookmark page', 'Bookmark', () => star(path))
   add('path', 'more', 'Page options', 'EllipsisVertical', () => pageMenu($('more'), path))
-  $('search').oninput = tree
+  $('search').oninput = () => tree()
   const grip = $('grip')
   const resize = (w) =>
     document.body.style.setProperty('--sidebar', Math.max(220, Math.min(w, innerWidth * 0.48)) + 'px')
@@ -624,11 +672,12 @@ window.onkeydown = (e) => {
   if (k === 'escape') {
     if (!$('popup').hidden) return hide()
     hide()
-    if (document.body.classList.contains('focus')) focus()
     if (!$('search').hidden) {
       reveal(path)
       tree()
+      return
     }
+    if (document.body.classList.contains('focus')) focus()
     if (innerWidth <= 960) side(false)
     choose('select')
     return

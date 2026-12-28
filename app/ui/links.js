@@ -2,7 +2,7 @@
 export const leaf = path => path.split('/').at(-1)
 export const under = (path, root) => !root || path.startsWith(root + '/')
 export const mapped = (path, from, to, folder) =>
-  (folder ? path === from || under(path, from) : path === from) ? to + path.slice(from.length) : path
+  (folder ? under(path, from) : path === from) ? to + path.slice(from.length) : path
 export const label = link => link.alias || (link.keep ? link.path : leaf(link.path))
 export const samePath = (a, b) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase()
 
@@ -35,7 +35,7 @@ export function moveLinks(state, from, to, folder) {
   }
   state.exclude = state.exclude.map(p => mapped(p, from, to, folder))
   if (folder) for (const rule of state.rules)
-    if (rule.root) rule.root = mapped(rule.root, from, to, true)
+    if (rule.root) rule.root = rule.root === from ? to : mapped(rule.root, from, to, true)
 }
 export function unlink(state, link) {
   if (!state.removed.includes(link.key)) state.removed.push(link.key)

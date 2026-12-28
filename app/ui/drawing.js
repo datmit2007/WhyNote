@@ -2,6 +2,7 @@ import { firstRule as RULE_START, ruling, align, visualLines, lineMetrics } from
 import { recognize, cutInk } from './geometry.js'
 import { $, el, segments, hide, toast, isIPad } from './ui.js'
 import { touchNavigation } from './touch.js'
+import { incomingSteps, receivedStrokes, rememberStrokes, toggleStroke } from './remoteUndo.js'
 import { stroke } from './ink.js'
 import { scrollbars } from './scrollbars.js'
 import { doc, path, prefs, assets, dirty, remember, updateStatus } from './store.js'
@@ -52,18 +53,18 @@ export function inkColor(c, light = lightPaper) {
   }
   return c
 }
-export function art(o, white = false) {
+export function art(o, white = false, files = assets, light = lightPaper) {
   const color =
     o.type === 'img' || o.type === 'mark' || o.fixedInk
       ? o.color
-      : inkColor(o.color, white || lightPaper)
+      : inkColor(o.color, white || light)
   if (o.type === 'img')
     return svg('image', {
       x: o.x,
       y: o.y,
       width: o.w,
       height: o.h,
-      href: 'data:image/' + o.file.split('.').at(-1) + ';base64,' + assets[o.file],
+      href: 'data:image/' + o.file.split('.').at(-1) + ';base64,' + files[o.file],
     })
   if (o.type === 'text') {
     const t = svg('text', {
@@ -106,14 +107,19 @@ function drawObject(o) {
 const setTracks = scrollbars(view, panTo, isIPad)
 let rightmost = 0,
   lowest = 0
-function measure() {
-  rightmost = 0
-  lowest = 0
-  for (const o of doc.items) {
+export function pageBounds(items) {
+  let rightmost = 0, lowest = 0
+  for (const o of items) {
     const extra = o.type === 'img' ? 0 : o.size / 2
     rightmost = Math.max(rightmost, o.x + o.w + extra)
     lowest = Math.max(lowest, o.y + o.h + extra)
   }
+  return { rightmost, lowest }
+}
+function measure() {
+  const bounds = pageBounds(doc.items)
+  rightmost = bounds.rightmost
+  lowest = bounds.lowest
 }
 function tracks(reset = false) {
   setTracks(
@@ -138,9 +144,9 @@ function redraw() {
 export function extent() {
   return lowest
 }
-export function sheetStyle() {
-  const p = doc.paper,
-    theme = getComputedStyle(document.body)
+export const lightSheet = paper => luma(rgb(paper.paper)) > 150
+export function sheetStyle(p = doc.paper) {
+  const theme = getComputedStyle(document.body)
   // Legacy custom colors are preserved.
   const followTheme =
     p.followTheme ?? (p.paper === '#201f1e' && p.rule === '#1b4059' && p.edge === '#95343b')
@@ -151,7 +157,7 @@ export function sheetStyle() {
 export function paperStyle() {
   const paper = $('paper'),
     p = sheetStyle()
-  const light = luma(rgb(p.paper)) > 150
+  const light = lightSheet(p)
   if (light !== lightPaper) {
     lightPaper = light
     for (const [o, node] of nodes) {
@@ -169,8 +175,8 @@ export function paperStyle() {
   paper.dataset.pattern = p.pattern
   paper.classList.toggle('noGuide', !prefs.showGuide)
 }
-export function contentWidth() {
-  return Math.max(W, Math.ceil(rightmost + 30))
+export function contentWidth(right = rightmost) {
+  return Math.max(W, Math.ceil(right + 30))
 }
 function dimensions() {
   const px = Math.max(view.clientWidth, Math.ceil(scale * expanded))
@@ -229,9 +235,9 @@ export function layout(zoom = prefs.zoom, cy = 0, cx = 0, target = null) {
   if (selection.size) showSelection()
   remember()
 }
-export function headingParts() {
-  if (!doc.createdAt) return []
-  const time = new Date(doc.createdAt)
+export function headingParts(createdAt = doc.createdAt) {
+  if (!createdAt) return []
+  const time = new Date(createdAt)
   return [
     time.toLocaleDateString('en-US', {
       weekday: 'long',
@@ -242,9 +248,12 @@ export function headingParts() {
     time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
   ]
 }
-export function redrawRemote() {
-  // Historical whole-page undo snapshots could wipe the other device's work.
-  undo = []
+export function redrawRemote(before) {
+  if (isIPad) undo = []
+  else {
+    undo = undo.concat(incomingSteps(before, doc)).slice(-80)
+    rememberStrokes(doc.id, undo)
+  }
   redo = []
   selection.clear()
   paperStyle()
@@ -255,7 +264,7 @@ export function reset() {
   resetTouch?.()
   selection.clear()
   choose(tool)
-  undo = []
+  undo = isIPad ? [] : receivedStrokes(doc)
   redo = []
   const y = Number(prefs.positions[path]) || 0,
     x = Number(prefs.horizontal[path]) || 0
@@ -372,6 +381,7 @@ export function setRuling(k, value) {
   if (doc.paper[k] === value) return
   undo.push({ items: doc.items, paper: { ...doc.paper } })
   if (undo.length > 80) undo.shift()
+  if (!isIPad) rememberStrokes(doc.id, undo)
   redo = []
   doc.paper[k] = value
   if (doc.paper.realign !== false) doc.items = doc.items.map((o) => (o.ruled ? align(o, doc.paper) : o))
@@ -384,6 +394,7 @@ export function setRuling(k, value) {
 function commit(items, increment = false) {
   undo.push(doc.items)
   if (undo.length > 80) undo.shift()
+  if (!isIPad) rememberStrokes(doc.id, undo)
   redo = []
   if (increment) items.at(-1).id ||= crypto.randomUUID()
   else for (const item of items) item.id ||= crypto.randomUUID()
@@ -400,7 +411,10 @@ export function step(back) {
   if (!a.length) return
   const entry = a.pop(),
     stack = back ? redo : undo
-  if (Array.isArray(entry)) {
+  if (entry.stroke) {
+    doc.items = toggleStroke(doc.items, entry, back)
+    stack.push(entry)
+  } else if (Array.isArray(entry)) {
     stack.push(doc.items)
     doc.items = entry
   } else {
@@ -409,8 +423,10 @@ export function step(back) {
     doc.paper = entry.paper
     paperStyle()
   }
+  if (!isIPad) rememberStrokes(doc.id, undo)
   selection.clear()
   redraw()
+  grow(0, extent())
   dirty()
 }
 export function removeSelection() {

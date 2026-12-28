@@ -187,13 +187,14 @@ export function settings(start = 'Appearance') {
       }
       choice(
         area,
-        isIPad ? 'WhyNote · iPad' : 'WhyNote · Windows',
+        isIPad ? 'WhyNote 1.0 · iPad' : 'WhyNote 1.0 · Windows',
         'Stored locally. Each .wnote includes the ink and images for one page.'
       )
     } else {
       for (const [label, key] of [
         ['New page', 'Ctrl + Enter'],
         ['Search pages', 'Ctrl + K'],
+        ['Page and folder options', isIPad ? 'Touch and hold' : 'Right-click or hold'],
         ['Rename', 'F2'],
         ['Undo / redo', 'Ctrl + Z / Ctrl + Y'],
         ['Pen / highlight / erase', 'P / H / E'],

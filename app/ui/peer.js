@@ -213,7 +213,7 @@ async function serve(message) {
       const current = await snapshot(l)
       const result = respond(current, message)
       if (message.op !== 'put' || result.retry) return result
-      const tag = await write(l, result, current.tag)
+      const tag = await write(l, result, current.tag, current.doc)
       return { tag }
     })
   } finally { serving = false }

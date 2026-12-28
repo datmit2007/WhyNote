@@ -208,7 +208,11 @@ export function cutInk(items, nodes, width) {
         node.setAttribute('d', parts.map((p) => stroke(p, o.x, o.y, 'raw')).join(''))
         cuts.set(
           o,
-          parts.map((p, i) => ({ ...o, ...path(p), id: i ? crypto.randomUUID() : o.id }))
+          parts.map((p, i) => ({
+            ...o, ...path(p),
+            // Extra pieces belong to the same erase, not new Pencil strokes.
+            ...(i ? { id: crypto.randomUUID(), fragmentOf: o.id } : {}),
+          }))
         )
       }
     },
