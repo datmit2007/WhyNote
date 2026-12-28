@@ -1,9 +1,11 @@
-import { $, el, modal, toast, isIPad, host, button, icon, popup, hide } from './ui.js'
+import { $, el, modal, toast, isIPad, host, button, icon, popup, hide, segments } from './ui.js'
 import * as store from './store.js'
 import { settings, byPath, changed, fileTask, sharePage, byID } from './syncFiles.js'
 import { under, sharedScope } from './links.js'
-import { setup, pair, cancelPair, state, paused, now, skip, resolve, disconnect, reconnect } from './peer.js'
+import { setSpeed, syncSpeed, setup, pair, cancelPair, state, paused, now, skip, resolve, disconnect, reconnect } from './peer.js'
 
+const speedNames = { standard: 'Standard', continuous: 'Continuous', stroke: 'Per stroke' }
+const speedIcons = { standard: 'Clock', continuous: 'Refresh', stroke: 'Zap' }
 const labels = {
   idle: 'Not paired', pairing: 'Waiting for device', online: 'Connected', offline: 'Offline',
   retrying: 'Reconnecting…', disconnected: 'Disconnected', syncing: 'Syncing…', done: 'Synced',
@@ -77,7 +79,7 @@ function refresh() {
   }
   for (const row of document.querySelectorAll('#tree .page')) markPage(row)
   const stamp = JSON.stringify([state.phase, cfg.name, !!cfg.peer, cfg.disconnected, cfg.paused,
-    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, state.issues.size, !!attention])
+    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, syncSpeed(), state.issues.size, !!attention])
   if (openCard?.isConnected) {
     if (stamp !== renderKey) fill(openCard)
     const time = openCard.querySelector('.syncTime')
@@ -160,7 +162,9 @@ function fill(card) {
     card.append(el('hr'))
     if (!cfg.disconnected) action(card, 'Disconnect device', 'Offline', () => disconnect())
   }
-  action(card, 'Sync settings', 'Settings', preferences)
+  const mode = syncSpeed()
+  const settingsButton = action(card, 'Sync settings', 'Settings', preferences, speedNames[mode])
+  settingsButton.lastChild.prepend(icon(speedIcons[mode], 14))
 }
 export function wifi() {
   if (!options) return
@@ -185,7 +189,7 @@ async function displayQR(body, code) {
   field.value = code
   field.setAttribute('aria-label', 'Private invitation')
   field.onclick = () => field.select()
-  body.replaceChildren(el('p', '', isIPad ? 'On Windows, choose Enter invitation and paste this code within two minutes.' :
+  body.replaceChildren(el('p', '', isIPad ? 'On your computer, choose Enter invitation and paste this code within two minutes.' :
     'On iPad, open Wi-Fi sync and scan this code. Keep the invitation private.'), image, field)
   action(body, 'Copy invitation', 'Copy', () => {
     field.select()
@@ -382,7 +386,7 @@ function review() {
     else if (isIPad && byID(peer.id) && /Conflicting|common revision|Both devices/.test(message)) {
       body.append(el('p', '', 'Keep a recovery copy on iPad, then choose the version for both devices.'))
       choice('Use the iPad version', 'local', 'Tablet')
-      choice('Use the Windows version', 'other', 'Monitor')
+      choice('Use the desktop version', 'other', 'Monitor')
     } else choice('Try again', 'retry', 'Refresh')
     action(body, 'Leave unlinked', 'Unlink', () => { skip(peer); $('dialog').close() })
   }
@@ -390,6 +394,30 @@ function review() {
 function preferences() {
   const cfg = settings()
   const { body } = modal('Sync settings')
+  body.append(el('small', 'caption', 'Sync speed'))
+  const hints = {
+    standard: 'Groups edits to save battery.',
+    continuous: 'Sends changes several times a second as you write.',
+    stroke: 'Sends on pen lift. Best for teaching. Uses more battery.',
+  }
+  const hint = el('p', 'speedHint', hints[syncSpeed()])
+  const speeds = segments(body, speedNames,
+    syncSpeed(), mode => { setSpeed(mode); hint.textContent = hints[mode] })
+  Object.values(speedIcons).forEach((symbol, i) => speeds.children[i].prepend(icon(symbol, 16)))
+  speeds.classList.add('syncSpeed')
+  speeds.setAttribute('role', 'group')
+  speeds.setAttribute('aria-label', 'Sync speed')
+  body.append(hint)
+  function reflect() {
+    const mode = syncSpeed()
+    hint.textContent = hints[mode]
+    for (const [i, key] of Object.keys(hints).entries()) {
+      speeds.children[i].classList.toggle('sel', key === mode)
+      speeds.children[i].setAttribute('aria-pressed', key === mode)
+    }
+  }
+  window.addEventListener('wifiState', reflect)
+  $('dialog').addEventListener('close', () => window.removeEventListener('wifiState', reflect), { once: true })
   toggle(body, 'Reconnect when WhyNote opens', cfg.auto, value => { cfg.auto = value; changed() })
   toggle(body, 'Keep folder structure by default', cfg.keep, value => { cfg.keep = value; changed() })
   if (!cfg.peer) return

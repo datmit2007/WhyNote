@@ -790,3 +790,8 @@ body.focus nav {
   border-radius: 2px;
   box-shadow: 0 0 0 1px var(--border);
 }
+
+body.mac #system { display: none; }
+body.mac[data-theme="Default"] { --ui-font: -apple-system, sans-serif; }
+body.mac { -webkit-user-select: none; }
+body.mac input, body.mac textarea { -webkit-user-select: text; }

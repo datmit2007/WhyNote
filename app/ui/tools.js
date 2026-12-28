@@ -14,6 +14,7 @@ import {
   host,
   icon,
   isIPad,
+  isMac,
 } from './ui.js'
 import { prefs, doc, remember, dirty, library } from './store.js'
 import {
@@ -28,6 +29,7 @@ import {
   canRedo,
 } from './drawing.js'
 import { exportDialog } from './pdf.js'
+import { updatePanel } from './updates.js'
 const themes = ['Default', 'Typewriter', 'Crimson', 'Lavender']
 export function appearance() {
   document.body.dataset.theme = prefs.theme
@@ -55,7 +57,7 @@ function themePicker(area) {
     const b = button(opts, name, null, () => {
       prefs.theme = name
       $('fontInfo').querySelector('small').textContent =
-        name === 'Default' ? (isIPad ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
+        name === 'Default' ? (isIPad || isMac ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
       appearance()
       remember()
       for (const x of opts.children) x.setAttribute('aria-pressed', x === b)
@@ -105,7 +107,7 @@ export function settings(start = 'Appearance') {
       choice(
         area,
         'Interface font',
-        prefs.theme === 'Default' ? (isIPad ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
+        prefs.theme === 'Default' ? (isIPad || isMac ? 'System' : 'Segoe UI') : 'iA Writer Quattro S'
       ).id = 'fontInfo'
     } else if (key === 'Pen') {
       toggle(
@@ -165,6 +167,8 @@ export function settings(start = 'Appearance') {
         })
       }
       area.append(el('small', 'caption', 'Applies to this page only. Existing ink keeps its color.'))
+    } else if (key === 'Updates') {
+      updatePanel(area)
     } else if (key === 'Library') {
       const notes = choice(area, 'Notes', library.notes)
       const exports = choice(area, 'PDF exports', library.exports)
@@ -174,7 +178,7 @@ export function settings(start = 'Appearance') {
       }
       choice(
         area,
-        isIPad ? 'WhyNote 1.1 · iPad' : 'WhyNote 1.1 · Windows',
+        isIPad ? 'WhyNote 1.2 · iPad' : isMac ? 'WhyNote 1.2 · Mac' : 'WhyNote 1.2 · Windows',
         'Stored locally. Each .wnote includes the ink and images for one page.'
       )
     } else {
@@ -203,7 +207,7 @@ export function settings(start = 'Appearance') {
         ['Export PDF', 'Ctrl + P'],
         ['Exit focus mode', 'Esc'],
       ])
-        choice(area, label).append(el('kbd', '', isIPad ? key.replaceAll('Ctrl', '⌘') : key))
+        choice(area, label).append(el('kbd', '', isIPad || isMac ? key.replaceAll('Ctrl', '⌘') : key))
     }
     area.scrollTop = offset
   }
@@ -213,6 +217,7 @@ export function settings(start = 'Appearance') {
     ['Pen', 'PenTool'],
     ['Library', 'FolderOpen'],
     ['Shortcuts', 'Keyboard'],
+    ...(!isIPad ? [['Updates', 'Refresh']] : []),
   ]) {
     const b = button(sections, key, symbol, () => tab(key))
     b.append(key)

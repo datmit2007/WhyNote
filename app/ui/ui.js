@@ -21,6 +21,7 @@ export function icon(name, size = 18) {
 }
 export function button(parent, title, name, fn, size = 17) {
   const b = el('button')
+  if (window.webkit?.messageHandlers?.macNotebook) title = title.replaceAll('Ctrl+', '⌘')
   b.setAttribute('aria-label', title)
   if (name) {
     b.dataset.tip = title
@@ -30,8 +31,11 @@ export function button(parent, title, name, fn, size = 17) {
   parent.append(b)
   return b
 }
-const appleHost = window.webkit?.messageHandlers?.notebook
-export const isIPad = Boolean(appleHost)
+const macHost = window.webkit?.messageHandlers?.macNotebook
+const appleHost = macHost || window.webkit?.messageHandlers?.notebook
+export const isMac = Boolean(macHost)
+export const isIPad = Boolean(appleHost && !isMac)
+if (isMac) document.body.classList.add('mac')
 if (isIPad) {
   // Keep WebKit's smart zoom from magnifying the toolbar along with the paper.
   document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1, user-scalable=no'
@@ -43,7 +47,7 @@ if (isIPad) {
 const requests = new Map()
 let seq = 0
 export function host(op, args = {}) {
-  if (isIPad) {
+  if (appleHost) {
     return appleHost.postMessage({ op, ...args }).then((result) => {
       // WebKit can share an empty NSArray between pages, folders and preferences.
       // Restore separate mutable lists before the editor creates its first notebook.

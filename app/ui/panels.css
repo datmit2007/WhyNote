@@ -627,3 +627,30 @@ article:has(.themes) .choice {
   [data-sync=syncing] svg, [data-sync=retrying] svg { animation: wifiTurn 1.4s linear infinite; }
 }
 @keyframes wifiTurn { to { transform: rotate(360deg); } }
+
+.selectionBar {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  box-shadow: 0 3px 12px var(--shadow);
+}
+.selectionBar button { padding: 6px 10px; font-size: 13px; }
+.selectionBar button svg { color: var(--muted); }
+@media (pointer: coarse) {
+  .selectionBar button { min-height: 40px; padding-inline: 13px; font-size: 14px; }
+}
+.syncSpeed { margin: 7px 0 0; }
+.syncSpeed button { flex: 1; gap: 6px; min-height: 34px; padding-inline: 4px; }
+.syncSpeed button svg { flex: none; }
+#popup .syncAction small:has(svg) { display: inline-flex; align-items: center; gap: 5px; }
+@media (pointer: coarse) {
+  .syncSpeed button { min-height: 42px; }
+}
+@media (max-width: 400px) {
+  .syncSpeed button { flex-direction: column; gap: 3px; }
+}
+#dialogBody .speedHint { font-size: 12px; margin: 6px 4px 15px; color: var(--muted); }

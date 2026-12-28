@@ -2,7 +2,7 @@ import { host, isIPad, toast } from './ui.js'
 import * as store from './store.js'
 import { equal } from './sync.js'
 import { respond, reconcile, push, media, combine } from './exchange.js'
-import { chooseName, plan, scopePages, summary, unlink } from './links.js'
+import { label, chooseName, plan, scopePages, summary, unlink } from './links.js'
 import {
   settings, byID, changed, snapshot, check, retry, fileTask, sharePage, receivePage, write,
   history, checkpoint, receiveFolderMove, renameLinked, ensureFolder, folders, backup, initFiles,
@@ -14,6 +14,35 @@ export const state = {
 let invite, name, lastContact = 0, next = 0, running = false, generation = 0
 let serving = false, reconnectAt = 0, failCount = 0
 const pending = new Map()
+// One shared preference per pair. A logical clock avoids depending on
+// synchronized system clocks. Resolve simultaneous choices deterministically.
+const modes = ['standard', 'continuous', 'stroke']
+export function syncSpeed() {
+  const value = settings().speed?.mode
+  return modes.includes(value) ? value : 'standard'
+}
+let wake, queued = false, baseline, lastHello = 0
+function schedule(delay) {
+  if (!isIPad) return
+  clearTimeout(wake)
+  wake = setTimeout(() => { next = 0; maintain() }, delay)
+}
+export function setSpeed(mode) {
+  const cfg = settings()
+  if (!modes.includes(mode) || syncSpeed() === mode) return
+  cfg.speed = { mode, clock: (cfg.speed?.clock || 0) + 1, device: cfg.self }
+  changed()
+  schedule(0)
+}
+function receiveSpeed(remote) {
+  const cfg = settings(), local = cfg.speed
+  if (!remote || !modes.includes(remote.mode) || !Number.isSafeInteger(remote.clock) ||
+      remote.clock < 1 || ![cfg.peer, cfg.self].includes(remote.device)) return
+  if (!local || remote.clock > local.clock || (remote.clock === local.clock && remote.device > local.device)) {
+    cfg.speed = remote
+    changed()
+  }
+}
 function signal() { window.dispatchEvent(new Event('wifiState')) }
 function phase(value) {
   if (value === state.phase) return
@@ -92,7 +121,7 @@ function manifest() {
     }
   }
   return {
-    links: summary(cfg), removed: cfg.removed, folders: folders(),
+    speed: cfg.speed, links: summary(cfg), removed: cfg.removed, folders: folders(),
     moves: cfg.folderMoves, receipts: cfg.receipts,
     // A name collision can block an incoming page before it has a link.
     problems: [...state.issues.keys()],
@@ -102,6 +131,7 @@ function readManifest(message) {
   const cfg = settings()
   state.remotePaused = !!message.paused
   if (paused() || !Array.isArray(message.links)) return signal()
+  receiveSpeed(message.speed)
   for (const l of [...cfg.links]) if (message.removed.includes(l.key)) {
     unlink(cfg, l)
     pending.delete(l.id)
@@ -264,13 +294,17 @@ async function serve(message) {
     })
   } finally { serving = false }
 }
-if (!isIPad) window.chrome?.webview?.addEventListener('message', async ({ data }) => {
-  if (data.event !== 'lan') return
-  let result
-  try { result = await serve(JSON.parse(data.text)) }
-  catch (e) { result = e === retry ? { retry: true } : { error: e.message } }
-  await host('lanReply', { request: data.request, text: JSON.stringify(result) })
-})
+async function desktopReply(text) {
+  try { return JSON.stringify(await serve(JSON.parse(text))) }
+  catch (e) { return JSON.stringify(e === retry ? { retry: true } : { error: e.message }) }
+}
+if (!isIPad) {
+  window.whyNoteDesktopRequest = desktopReply
+  window.chrome?.webview?.addEventListener('message', async ({ data }) => {
+    if (data.event !== 'lan') return
+    await host('lanReply', { request: data.request, text: await desktopReply(data.text) })
+  })
+}
 
 // Persist the accepted version even during a new Pencil stroke. Only an
 // incoming edit needs the editor idle. Never replay an upload over new ink.
@@ -289,6 +323,7 @@ async function accept(l) {
   if (byID(l.id) !== l) return
   await checkpoint(l, common, name)
   pending.delete(l.id)
+  if (store.path === l.path) baseline = { id: l.id, key: l.key, common, name, tag }
   l.ack = tag
   l.synced = synced
   l.last = state.last = Date.now()
@@ -356,9 +391,53 @@ async function syncPage(l, peer) {
   return accept(l)
 }
 
+// Acknowledged, unchanged desktop revision: send only the delta. The host
+// checks the revision again under its file lock. A stale tag, lost response
+// or renamed page always falls back to a full two-way reconciliation.
+async function uploadActive() {
+  const cfg = settings()
+  if (baseline?.id !== store.doc?.id && store.doc) {
+    const active = byID(store.doc.id)
+    if (active?.ack && active.synced !== active.tag && !pending.has(active.id)) {
+      const info = await history(active.id)
+      if (info?.base && info.name === label(active))
+        baseline = { id: active.id, key: active.key, common: info.base, name: info.name, tag: active.ack }
+    }
+  }
+  const base = baseline
+  if (!base || paused() || cfg.disconnected || state.selecting || store.error) return false
+  const l = byID(base.id)
+  if (!l || l.key !== base.key || l.path !== store.path || store.doc?.id !== base.id ||
+      l.tag === l.synced || l.ack !== base.tag || label(l) !== base.name || pending.has(l.id) ||
+      l.problem || l.remoteIssue || l.winner || state.issues.has(l.id)) return false
+  const local = l.tag, key = l.key
+  // The active pointer's unfinished path lives outside doc.items.
+  const sent = structuredClone(store.doc)
+  const update = push(base.common, sent, store.assets, base.tag)
+  if (!update) return false
+  state.busy.add(l.id)
+  try {
+    const ack = await send('put', { ...update, key })
+    if (!ack.tag || byID(l.id) !== l || l.key !== key) return false
+    // A checkpoint must never get ahead of the local recovery file.
+    if (store.path === l.path) await store.flush()
+    if (byID(l.id) !== l || l.key !== key) return false
+    pending.set(l.id, { common: sent, sent, files: {}, tag: ack.tag, local, name: base.name })
+    await accept(l)
+    return true
+  } catch (e) {
+    if (e.offline) throw e
+    baseline = null
+    return false
+  } finally { state.busy.delete(l.id); signal() }
+}
+
 async function round() {
   const cfg = settings()
+  if (syncSpeed() !== 'standard' && state.phase === 'online' && Date.now() - lastHello < 1000 &&
+      await uploadActive()) return
   const remote = await send('hello', manifest())
+  lastHello = Date.now()
   checkDevice(remote)
   readManifest(remote)
   if (paused() || state.selecting) return
@@ -371,7 +450,11 @@ async function round() {
     const id = (link || peer).id
     if (state.issues.has(id)) continue
     state.busy.add(id)
-    try { await syncPage(link, peer) }
+    try {
+      if (syncSpeed() !== 'standard' && link?.path === store.path && peer && peer.tag === link.ack &&
+          peer.name === label(link) && peer.key === link.key && await uploadActive()) continue
+      await syncPage(link, peer)
+    }
     catch (e) { problem(peer || link, e) }
     finally { state.busy.delete(id); signal() }
   }
@@ -391,6 +474,8 @@ async function maintain() {
     phase('offline')
   if (running || Date.now() < next) return
   running = true
+  queued = false
+  clearTimeout(wake)
   const version = generation
   try {
     if (!paused()) {
@@ -422,8 +507,13 @@ async function maintain() {
       state.reason = e.message
     }
   } finally {
-    next = Date.now() + (state.phase === 'online' ? 1050 : 2400)
     running = false
+    const online = state.phase === 'online'
+    const fast = online && isIPad && !paused() && !cfg.disconnected && cfg.links.length &&
+      syncSpeed() !== 'standard' && !state.reason && version === generation
+    const delay = !fast ? (online ? 1050 : 2400) : syncSpeed() === 'stroke' ? (queued ? 0 : 180) : 320
+    next = Date.now() + delay
+    if (fast) schedule(delay)
   }
 }
 export function reconnect() {
@@ -471,6 +561,8 @@ export async function disconnect(forget = false) {
     invite = null
     state.remotePaused = false
     state.issues.clear()
+    delete cfg.speed
+    baseline = null
     duplicates.clear()
     pending.clear()
     Object.assign(cfg, { peer: null, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [] })
@@ -481,6 +573,13 @@ export async function disconnect(forget = false) {
 export function setup(options) {
   initFiles(options)
   const cfg = settings()
+  if (isIPad) window.addEventListener('notebookEdit', () => {
+    if (syncSpeed() !== 'stroke' || state.phase !== 'online' || cfg.disconnected ||
+        paused() || !cfg.links.some(l => l.path === store.path)) return
+    // Serialize in-flight sends. The trailing pass includes all newer edits.
+    if (running) queued = true
+    else schedule(0)
+  })
   name = isIPad ? 'iPad' : 'Windows'
   window.addEventListener('foldersUpdated', options.refresh)
   for (const l of [...cfg.links]) {

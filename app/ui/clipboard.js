@@ -12,6 +12,21 @@ function payload() {
   return { items, media }
 }
 
+// macOS may route command-C/X through the native Edit menu, bypassing keydown.
+function nativeCopy(event) {
+  if (event.defaultPrevented || $('dialog').open || !selection.size || busy() ||
+      ['input','textarea'].includes(event.target.localName)) return
+  const data = payload()
+  event.clipboardData.setData(mime, JSON.stringify(data))
+  event.clipboardData.setData('text/plain', data.items.filter(o => o.type === 'text').map(o => o.text).join('\n') || 'WhyNote selection')
+  event.preventDefault()
+  if (event.type === 'cut' && event.clipboardData.types.includes(mime)) removeSelection()
+}
+if (window.webkit?.messageHandlers?.macNotebook) {
+  document.addEventListener('copy', nativeCopy)
+  document.addEventListener('cut', nativeCopy)
+}
+
 export function copySelection(cut) {
   if (!selection.size || busy() || view.inert) return
   const data = payload()
