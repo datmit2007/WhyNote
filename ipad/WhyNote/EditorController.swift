@@ -50,12 +50,6 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
         samples.delaysTouchesBegan = false
         samples.delaysTouchesEnded = false
         editor.addGestureRecognizer(samples)
-        let palm = PalmContacts(target: nil, action: nil)
-        palm.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        palm.cancelsTouchesInView = false
-        palm.delaysTouchesBegan = false
-        palm.delaysTouchesEnded = false
-        editor.addGestureRecognizer(palm)
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         view.addInteraction(pencil)
@@ -304,33 +298,6 @@ extension EditorController: UIPencilInteractionDelegate {
     // UIKit calls this older delegate method only on iPadOS versions before 17.5.
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         togglePencilEraser()
-    }
-}
-
-// Send at most one large-contact hint per touch. WebKit still handles
-// taps, panning, pinch and the keyboard with its normal recognizers.
-private final class PalmContacts: UIGestureRecognizer {
-    private var reported = Set<ObjectIdentifier>()
-    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
-    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
-
-    private func check(_ touches: Set<UITouch>) {
-        guard let web = view as? WKWebView else { return }
-        for touch in touches where touch.type == .direct && touch.majorRadius >= 40 {
-            guard reported.insert(ObjectIdentifier(touch)).inserted else { continue }
-            let p = touch.location(in: web)
-            web.callAsyncJavaScript("window.whyNotePalm?.(x, y)",
-                arguments: ["x": p.x, "y": p.y], in: nil, in: .page, completionHandler: nil)
-        }
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { check(touches) }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { check(touches) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
-    override func reset() {
-        super.reset()
-        reported.removeAll()
     }
 }
 

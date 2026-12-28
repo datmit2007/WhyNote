@@ -15,12 +15,52 @@ test('one-finger pan has a 25 degree tolerance on both axes in every quadrant', 
   }
 })
 
-test('reject broad contacts but keep narrow fingers usable after Pencil', () => {
-  assert.equal(palmContact(18, 22, true), false)
-  assert.equal(palmContact(52, 22, false), true)
-  assert.equal(palmContact(63.72, 63.72, true), false)
-  assert.equal(palmContact(75, 75, true), true)
-  assert.equal(palmContact(63, 63, false, 27), true)
-  assert.equal(palmContact(82, 82, false), true)
-  assert.equal(palmContact(30, 35, false), false)
+test('large fingers remain usable, rapid palm growth is filtered', () => {
+  for (const span of [64, 80, 96, 120]) {
+    assert.equal(palmContact(span, span, true), false)
+    assert.equal(palmContact(span, span, false, span), false)
+  }
+  assert.equal(palmContact(120, 110, false, 35), true)
+  assert.equal(palmContact(96, 96, true, 28), true)
+})
+
+test('a widening contact cannot interrupt a lasso or pinch, cancellation releases pan', async () => {
+  const { touchNavigation } = await import('../ui/touch.js')
+  const handlers = {}
+  let zoom, pan, cancelled = 0, finished = 0, select = true
+  const canvas = { addEventListener(k, f) { handlers[k] = f }, setPointerCapture() {} }
+  const view = { querySelector: () => ({style:{}}), getBoundingClientRect: () => ({left:0,top:0}),
+    scrollLeft:0, scrollTop:100, classList:{add(){},remove(){}} }
+  const mock = { addEventListener() {} }
+  Object.assign(globalThis, { window:mock, document:mock, requestAnimationFrame:()=>1, cancelAnimationFrame(){} })
+  try {
+    touchNavigation(canvas,view,{scale:()=>1,zoomBase:()=>1,busy:()=>false,
+      select:()=>!select ? undefined : ({move(){},finish(){finished++},cancel(){cancelled++}}),
+      zoom:t=>{zoom=t.zoom},panTo:(_,y)=>{pan=y}})
+    function point(type,id,x,y,size=80) {
+      handlers[type]({type,pointerType:'touch',isPrimary:true,pointerId:id,clientX:x,clientY:y,width:size,height:size,
+        timeStamp:10,stopImmediatePropagation(){}})
+    }
+    point('pointerdown',1,100,100,30)
+    point('pointermove',1,130,140,120)
+    point('pointerup',1,130,140)
+    assert.equal(finished,1)
+    point('pointerdown',2,100,100)
+    point('pointerdown',3,200,100)
+    point('pointermove',3,250,100,150)
+    point('pointerup',3,250,100)
+    point('pointercancel',2,100,100)
+    assert.equal(zoom,'150%')
+    assert.equal(cancelled,1)
+    select=false
+    point('pointerdown',4,100,100,24)
+    point('pointermove',4,102,107,125)
+    assert.equal(pan,undefined)
+    point('pointerdown',5,100,100)
+    point('pointermove',5,100,60)
+    point('pointerup',5,100,60)
+    assert.equal(pan,140)
+  } finally {
+    for (const key of ['window','document','requestAnimationFrame','cancelAnimationFrame']) delete globalThis[key]
+  }
 })
