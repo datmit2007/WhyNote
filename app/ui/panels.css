@@ -610,6 +610,8 @@ article:has(.themes) .choice {
 #popup .syncAction small, .syncAction small { max-width: 42%; margin: 0; color: var(--muted); }
 .syncQr { display: block; max-width: 100%; margin: 14px auto; border-radius: 7px; }
 #dialogBody .syncAction { margin: 3px 0; }
+.syncAction.activeScope:disabled { opacity: 1; }
+.syncAction.activeScope svg { color: var(--accent); }
 .syncAction[aria-checked=true] svg { color: var(--accent); }
 .row .syncMark { display: inline-flex; margin-left: auto; flex: none; }
 #wifi { position: relative; }

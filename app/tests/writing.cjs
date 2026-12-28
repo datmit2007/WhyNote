@@ -6,12 +6,13 @@ module.exports = async ({ p, click, wait, shot, flush, go, enter }) => {
   await click('#popup button:has-text("100%")')
   await p.keyboard.press('p')
   const box = await p.locator('#canvas').boundingBox()
-  const draw = async (pts, hold = true) => {
+  const draw = async (pts, hold = true, adjust) => {
     const move = ([x, y]) => p.mouse.move(box.x + x, box.y + y)
     await move(pts[0])
     await p.mouse.down()
     for (const pt of pts.slice(1)) await move(pt)
     if (hold) await wait(540)
+    if (adjust) await move(adjust)
     await p.mouse.up()
   }
   const items = () => p.evaluate(async () => (await import('./store.js')).doc.items)
@@ -45,6 +46,26 @@ module.exports = async ({ p, click, wait, shot, flush, go, enter }) => {
   assert.match(paths[1], /L.*Z$/)
   assert.match(paths[2], /C.*Z$/)
   assert.equal(paths[3], 'M0 58L22 93L46 0L155 0')
+  await draw([[420, 84], [500, 86], [570, 84]], true, [610, 128])
+  const adjusted = (await items()).at(-1)
+  assert.equal(adjusted.d, 'M0 0L190 44')
+  assert.ok(!('handle' in adjusted))
+  await p.keyboard.press('Control+z')
+  await p.keyboard.press('q')
+  await draw([[75, 70], [310, 75], [312, 140], [80, 130], [75, 70]], false)
+  await draw([[150, 100], [164, 115]], false)
+  assert.equal((await items())[0].x, 104)
+  assert.equal((await items())[1].x, 90)
+  await p.keyboard.press('Control+z')
+  await p.keyboard.press('p')
+  await draw([[350, 108]], false)
+  await draw([[368, 108]], false)
+  await p.keyboard.press('e')
+  await draw([[353, 108]], false)
+  assert.equal((await items()).length, 5)
+  assert.equal((await items()).at(-1).x, 368)
+  await draw([[368, 108]], false)
+  assert.equal((await items()).length, 4)
   const checks = await p.evaluate(async () => {
     const { recognize } = await import('./geometry.js')
     const loop = (arc, r) =>
@@ -131,7 +152,7 @@ module.exports = async ({ p, click, wait, shot, flush, go, enter }) => {
   assert.equal((await items()).filter((o) => o.type === 'mark').length, 2)
   await p.locator('#pen').hover()
   await wait(300)
-  await click('#popup  .segments:nth-of-type(2) button:text-is("Off")')
+  await click('#popup .segments button:text-is("Off")')
   await p.keyboard.press('Escape')
   await draw([
     [90, 480],

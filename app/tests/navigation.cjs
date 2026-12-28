@@ -134,6 +134,20 @@ module.exports = async ({ p, wait, click, flush, errors }) => {
     await pad.sync()
     assert.deepEqual(pad.store.doc.items.map(o => o.id), ['first', 'concurrent'])
     assert.equal(pad.peer.state.issues.size, 0)
+    for (const [mode, next] of [['Page', 'This folder'], ['Folder', 'Entire notebook'], ['Notebook']]) {
+      assert.ok((await p.locator('#syncStatus').textContent()).endsWith(' · ' + mode))
+      await click('#wifi')
+      await click(item('Sharing scope…'))
+      assert.equal(await p.locator('#dialogBody .activeScope:disabled').count(), 1)
+      assert.ok(await p.locator('#buttons .primary').isDisabled())
+      if (!next) { await key('Escape'); break }
+      await click('#dialogBody button:has-text("' + next + '")')
+      await click('#buttons .primary')
+      await p.waitForSelector('#dialog', { state: 'hidden' })
+      await pad.sync()
+      await pad.sync()
+      assert.equal(pad.syncFiles.byPath('Notebook/Scratchpad').remoteScope.kind, next === 'This folder' ? 'folder' : 'notebook')
+    }
     assert.deepEqual(errors, [])
     console.log('PASS: hold menus, background PDF and copy, search, history, mixed strokes, closed pages, synced Ctrl+Z / Ctrl+Y.')
   } finally { pad.close() }

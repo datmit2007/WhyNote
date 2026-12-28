@@ -20,6 +20,10 @@ export function initFiles(options) {
   store.prefs.wifi ||= {
     self: uuid(), links: [], removed: [], exclude: [], rules: [], auto: true, keep: true,
   }
+  const cfg = settings()
+  cfg.folderMoves ||= []
+  cfg.receipts ||= []
+  cfg.peerFolders ||= []
   // A tag is valid for a running editor, never assume a page was unchanged
   // after a restart or an external change while the editor was closed.
   for (const l of settings().links) l.tag = uuid()
@@ -30,7 +34,14 @@ export function initFiles(options) {
     changed()
   })
   window.addEventListener('notebookMove', ({ detail }) => {
-    moveLinks(settings(), detail.from, detail.to, detail.folder)
+    const { from, to, folder, remote } = detail
+    if (folder && !remote && cfg.peer) {
+      const shared = cfg.links.some(l => l.keep && under(l.path, from)) ||
+        cfg.rules.some(r => r.keep && (r.root === from || under(from, r.root))) ||
+        cfg.peerFolders.includes(from)
+      if (shared) cfg.folderMoves.push({ id: uuid(), from, to })
+    }
+    moveLinks(cfg, from, to, folder)
     changed()
   })
   window.addEventListener('notebookTrash', ({ detail }) => {
@@ -128,6 +139,41 @@ export async function ensureFolder(path) {
     await host('folder', { path: dir })
     store.library.folders.push(dir)
   }
+}
+// Rename a shared directory before filling missing paths. Never relocate a
+// private page or merge two existing directories blindly. In a mixed folder
+// the regular page-by-page reconciliation moves only linked files.
+export async function receiveFolderMove({ from, to }, remoteLinks) {
+  safePath(from)
+  safePath(to)
+  const cfg = settings()
+  if (store.parent(from) !== store.parent(to) || !store.library.folders.includes(from) ||
+      store.library.folders.some(f => f !== from && samePath(f, to))) return
+  const pages = store.library.pages.filter(p => under(p, from))
+  const known = new Set(cfg.peerFolders)
+  for (const path of pages) {
+    const l = byPath(path)
+    if (!l?.keep || !remoteLinks.some(remote => remote.key === l.key &&
+        remote.id === l.id && remote.keep)) return
+    for (let dir = store.parent(path); dir; dir = store.parent(dir)) known.add(dir)
+  }
+  if (!known.has(from) && !cfg.rules.some(r => r.keep && (from === r.root || under(from, r.root)))) return
+  if (store.library.folders.some(f => under(f, from) && !known.has(f) &&
+      !cfg.rules.some(r => r.keep && (f === r.root || under(f, r.root))))) return
+  if (under(store.path, from)) {
+    if (writing(store.path)) throw retry
+    await store.flush()
+    if (writing(store.path)) throw retry
+  }
+  try {
+    await host('move', { path: from, to, folder: true })
+  } catch {
+    toast('Could not rename ' + from + '. Syncing linked pages separately.')
+    return
+  }
+  store.relocate(from, to, true, true)
+  await store.scan()
+  hooks.refresh()
 }
 export async function renameLinked(l, name) {
   safePath(name)

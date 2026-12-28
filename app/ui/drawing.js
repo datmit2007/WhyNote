@@ -1,5 +1,5 @@
 import { firstRule as RULE_START, ruling, align, visualLines, lineMetrics } from './ruled.js'
-import { recognize, cutInk } from './geometry.js'
+import { recognize, adjustShape, cutInk, strokeEraser, encircled } from './geometry.js'
 import { $, el, segments, hide, toast, isIPad } from './ui.js'
 import { touchNavigation } from './touch.js'
 import { incomingSteps, receivedStrokes, rememberStrokes, toggleStroke } from './remoteUndo.js'
@@ -169,14 +169,40 @@ export function paperStyle() {
   view.style.setProperty('--sheet', p.paper)
   view.style.setProperty('--page-fg', p.followTheme ? 'var(--fg)' : light ? '#202020' : '#eeeeee')
   for (const k of ['rule', 'edge']) paper.style.setProperty('--' + k, p[k])
-  paper.style.setProperty('--gap', p.gap * scale + 'px')
-  paper.style.setProperty('--rule-start', RULE_START + 'px')
+  renderRuling()
   paper.style.setProperty('--write', WRITE + 'px')
   paper.dataset.pattern = p.pattern
   paper.classList.toggle('noGuide', !prefs.showGuide)
 }
 export function contentWidth(right = rightmost) {
   return Math.max(W, Math.ceil(right + 30))
+}
+// Repeated CSS background tiles round their height independently in WebKit.
+// Draw every rule in the same SVG coordinate system as the pen and text.
+const guides = svg('svg', { id: 'ruling', 'aria-hidden': 'true', preserveAspectRatio: 'none' })
+canvas.before(guides)
+function renderRuling() {
+  if (!canvas.hasAttribute('viewBox')) return
+  const { pattern } = doc.paper
+  const box = canvas.viewBox.baseVal
+  const { start, step } = ruling(doc.paper)
+  const key = [pattern, step, scale, box.width, box.height].join('/')
+  if (guides.dataset.layout === key) return
+  guides.dataset.layout = key
+  guides.replaceChildren()
+  if (pattern === 'blank') return
+  for (const key of ['width', 'height', 'viewBox'])
+    guides.setAttribute(key, canvas.getAttribute(key))
+  const dots = pattern === 'dots'
+  let d = ''
+  for (let y = start; y <= box.height; y += step)
+    d += 'M' + (dots ? step / 2 : 0) + ' ' + y + 'H' + box.width
+  if (pattern === 'grid')
+    for (let x = 11; x <= box.width; x += step) d += 'M' + x + ' 0V' + box.height
+  guides.append(svg('path', {
+    d, fill: 'none', stroke: 'var(--rule)', 'stroke-width': (dots ? 2.5 : 1) / scale,
+    ...(dots ? { 'stroke-linecap': 'round', 'stroke-dasharray': '0.001 ' + (step - 0.001) } : {}),
+  }))
 }
 function dimensions() {
   const px = Math.max(view.clientWidth, Math.ceil(scale * expanded))
@@ -186,12 +212,12 @@ function dimensions() {
   view.style.setProperty('--scale', scale)
   view.style.setProperty('--head', HEAD * scale + 'px')
   view.style.setProperty('--titleWidth', Math.max(285, view.clientWidth / scale - 80) + 'px')
-  $('paper').style.setProperty('--gap', doc.paper.gap * scale + 'px')
   $('bounds').style.width = px + 'px'
   $('bounds').style.height = py + HEAD * scale + 'px'
   canvas.setAttribute('viewBox', '0 0 ' + width + ' ' + py / scale)
   canvas.setAttribute('width', px)
   canvas.setAttribute('height', py)
+  renderRuling()
   tracks()
 }
 function grow(x, y) {
@@ -321,8 +347,8 @@ view.onwheel = (e) => {
   )
 }
 function eraseCursor() {
-  if (tool !== 'erase' || prefs.eraser !== 'partial') return
-  const r = Math.max(2, Math.round((scale * prefs.eraseWidth) / 2)),
+  if (tool !== 'erase') return
+  const r = prefs.eraser === 'stroke' ? 4 : Math.max(2, Math.round((scale * prefs.eraseWidth) / 2)),
     c = r + 2,
     n = c * 2
   const art =
@@ -622,13 +648,6 @@ function toLocal(e) {
     round(Math.max(0, (e.clientY - r.top) / scale)),
   ]
 }
-function erase(e) {
-  let obj = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-ink]')?.obj
-  if (obj && obj.type !== 'img' && obj.type !== 'text') {
-    act.erased.add(obj)
-    nodes.get(obj).style.display = 'none'
-  }
-}
 function at(e) {
   return e.target.obj || e.target.parentElement?.obj
 }
@@ -637,7 +656,7 @@ function at(e) {
 // pointer stream as a complete fallback when native data is late or absent.
 let pencilBatch
 function matchPencil(a) {
-  if (!a?.pencilZoom || !pencilBatch || a.native || prefs.smoothing === 'raw') return
+  if (!a?.pencilZoom || !pencilBatch || a.native) return
   const { points, started } = pencilBatch
   if (!points.length || Math.abs(started - a.started) > 95) return
   if (Math.hypot(points[0] - a.clientX, points[1] - a.clientY) > 3) return
@@ -696,7 +715,7 @@ function down(e) {
   const imageDrag =
     obj?.type === 'img' && e.pointerType === 'mouse' && !e.altKey && !e.shiftKey && type === 'pen'
   if (type !== 'hand' && (corner || imageDrag)) type = 'select'
-  if (type !== 'select' && type !== 'hand' && selection.size) {
+  if (type !== 'select' && type !== 'lasso' && type !== 'hand' && selection.size) {
     selection.clear()
     showSelection()
   }
@@ -724,7 +743,26 @@ function down(e) {
       return
     }
     act.erased = new Set()
-    erase(e)
+    act.erase = strokeEraser(doc.items, nodes, scale, act.erased)
+    act.erase(x, y)
+    return
+  }
+  if (type === 'lasso') {
+    const r = selection.size && rect()
+    if (r && x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4) {
+      Object.assign(act, { type: 'move', r })
+    } else {
+      if (!e.shiftKey) selection.clear()
+      showSelection()
+      act.lasso = [[x, y]]
+      act.hit = obj
+      act.trace = svg('path', {
+        id: 'lasso', stroke: 'var(--selection, var(--accent))', 'stroke-width': 1.4 / scale,
+        'stroke-dasharray': 5 / scale + ' ' + 4 / scale, 'fill-rule': 'evenodd',
+        fill: 'color-mix(in srgb, var(--accent) 8%, transparent)', 'pointer-events': 'none',
+      })
+      canvas.append(act.trace)
+    }
     return
   }
   if (type === 'select') {
@@ -763,7 +801,7 @@ function down(e) {
   act.o = o
   act.pencilZoom = isIPad && e.pointerType === 'pen' && type !== 'line' ? scale : 0
   act.points = [[x, y]]
-  if (act.pencilZoom && prefs.smoothing !== 'raw') {
+  if (act.pencilZoom) {
     Object.assign(act, {
       started: performance.now(), clientX: e.clientX, clientY: e.clientY,
       origin: canvas.getBoundingClientRect(), precise: [], consumed: 0,
@@ -772,6 +810,12 @@ function down(e) {
   }
   act.node = art(o)
   canvas.append(act.node)
+}
+function updateShape(a, tip) {
+  a.shape = adjustShape(a.fit, a.heldAt, tip, scale)
+  a.node.setAttribute('transform', 'translate(' + a.shape.x + ' ' + a.shape.y + ')')
+  a.node.setAttribute('d', a.shape.d)
+  grow(a.shape.x + a.shape.w + 12, a.shape.y + a.shape.h)
 }
 function move(e) {
   if (!act || act.id !== e.pointerId) return
@@ -789,19 +833,14 @@ function move(e) {
       a.cut.move(x, y)
       return
     }
-    // Sample along fast sweeps so that narrow strokes cannot fall between pointer events.
-    const px = a.px ?? a.x,
-      py = a.py ?? a.y,
-      n = Math.min(300, Math.ceil(Math.hypot(x - px, y - py)))
-    const r = canvas.getBoundingClientRect()
-    for (let i = 1; i < n; i++)
-      erase({
-        clientX: r.left + (px + ((x - px) * i) / n) * scale,
-        clientY: r.top + (py + ((y - py) * i) / n) * scale,
-      })
-    a.px = x
-    a.py = y
-    erase(e)
+    a.erase(x, y)
+    return
+  }
+  if (a.lasso) {
+    const last = a.lasso.at(-1)
+    if (Math.hypot(x - last[0], y - last[1]) * scale < 1.5) return
+    a.lasso.push([x, y])
+    a.trace.setAttribute('d', 'M' + a.lasso.join('L') + 'Z')
     return
   }
   if (a.type === 'select') {
@@ -835,6 +874,10 @@ function move(e) {
     return
   }
 
+  if (a.fit) {
+    updateShape(a, [x, y])
+    return
+  }
   if (a.type === 'line') {
     a.points[1] = [x, y]
     a.node.setAttribute('d', 'M' + a.x + ' ' + a.y + 'L' + x + ' ' + y)
@@ -844,7 +887,7 @@ function move(e) {
   const box = canvas.getBoundingClientRect()
   // Keep closely spaced Pencil samples when reversing direction. At high
   // zoom, a fixed half page unit used to drop over a point of screen travel.
-  const spacing = a.pencilZoom && prefs.smoothing !== 'raw' ? 0.2 / a.pencilZoom : 0.5
+  const spacing = a.pencilZoom ? 0.2 / a.pencilZoom : 0.5
   for (const item of samples.length ? samples : [e]) {
     const pt = [
         Math.max(0, (item.clientX - box.left) / scale),
@@ -855,26 +898,23 @@ function move(e) {
     a.points.push(pt)
   }
   if (a.type === 'pen' && prefs.holdShape) {
-    if (!a.anchor || Math.hypot(x - a.anchor[0], y - a.anchor[1]) * scale > (a.pencilZoom ? 1.5 : 4)) {
+    if (!a.anchor || Math.hypot(x - a.anchor[0], y - a.anchor[1]) * scale > 4) {
       clearTimeout(a.timer)
       a.anchor = [x, y]
-      a.shape = null
-      a.node.removeAttribute('transform')
       a.timer = setTimeout(() => {
         if (act !== a) return
-        a.shape = recognize(inkPoints(a), scale)
-        if (!a.shape) return
+        a.fit = recognize(inkPoints(a), scale)
+        if (!a.fit) return
         cancelAnimationFrame(a.frame)
         a.frame = null
-        a.node.setAttribute('transform', 'translate(' + a.shape.x + ' ' + a.shape.y + ')')
-        a.node.setAttribute('d', a.shape.d)
+        a.heldAt = a.points.at(-1)
+        updateShape(a, a.heldAt)
       }, 450)
     }
-    if (a.shape) return
   }
   if (!a.frame)
     a.frame = requestAnimationFrame(() => {
-      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, prefs.smoothing, a.pencilZoom))
+      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, 'strong', a.pencilZoom))
       a.frame = null
     })
 }
@@ -905,9 +945,15 @@ export function finish() {
       v = Math.max(v, j)
     }
     commit(
-      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(points, x, y, prefs.smoothing, a.pencilZoom) }],
+      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(points, x, y, 'strong', a.pencilZoom) }],
       true
     )
+  } else if (a.lasso) {
+    a.trace.remove()
+    if (a.lasso.length > 2) {
+      for (const o of encircled(a.lasso, doc.items, nodes)) selection.add(o)
+    } else if (a.hit) selection.add(a.hit)
+    showSelection()
   } else if (a.cut?.cuts.size) commit(doc.items.flatMap((o) => a.cut.cuts.get(o) ?? [o]))
   else if (a.erased?.size) commit(doc.items.filter((o) => !a.erased.has(o)))
   else if (a.area) {
@@ -939,7 +985,7 @@ window.addEventListener('keyup', (e) => {
 // A second finger changes a tentative object drag into a pinch. No edit or
 // undo entry should survive that transition.
 function fingerSelect(e) {
-  if (tool !== 'select' || hand || (!at(e) && !e.target.closest('[data-grip]'))) return
+  if (hand || (tool !== 'lasso' && (tool !== 'select' || (!at(e) && !e.target.closest('[data-grip]'))))) return
   const previous = new Set(selection)
   down(e)
   const action = act
@@ -950,6 +996,7 @@ function fingerSelect(e) {
     cancel() {
       if (act !== action) return
       act = null
+      action.trace?.remove()
       for (const o of selection) nodes.get(o).style.removeProperty('transform')
       if (action.next) {
         const { x, y, w, h } = action.obj
@@ -982,7 +1029,7 @@ canvas.onlostpointercapture =
   canvas.onpointerup =
     (e) => {
       if (act?.id === e.pointerId) {
-        if (e.type === 'pointerup' && (act.o || act.cut || act.type === 'move' || act.type === 'scale'))
+        if (e.type === 'pointerup' && (act.o || act.cut || act.erase || act.lasso || act.type === 'move' || act.type === 'scale'))
           move(e)
         finish()
       }

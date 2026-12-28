@@ -7,10 +7,22 @@ export function swipeAxis(dx, dy) {
   return 'free'
 }
 
+// Contact dimensions are CSS points, independent of the document zoom.
+// A narrow fingertip should still pan immediately after a Pencil stroke.
+export function palmContact(width, height, recentPen, initial = 0) {
+  const large = Math.max(width, height), small = Math.min(width, height)
+  // A normal round finger can measure ~64 pt on iPad. Require stronger
+  // evidence for smaller contacts, such as elongation or rapid growth.
+  return large >= (recentPen ? 72 : 80) ||
+    (large >= (recentPen ? 46 : 52) && small > 1 && large >= small * 1.65) ||
+    (initial > 4 && large >= 56 && large >= initial * 1.8)
+}
+
 // Only the iPad editor owns finger gestures. Keep the Pencil on the regular ink path.
 export function touchNavigation(canvas, view, api) {
   const fingers = new Map()
   const sheet = view.querySelector('#bounds')
+  let penTime = -Infinity, palm
   let start, drag, lastTap, preview, frame, moved, tapped, history, returnScale
   const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
   const point = (e) => ({ x: e.clientX, y: e.clientY, time: e.timeStamp })
@@ -131,8 +143,30 @@ export function touchNavigation(canvas, view, api) {
     fingers.clear()
   }
 
+  function discardPalm(id) {
+    const p = fingers.get(id)
+    if (!p) return
+    stop(false)
+    drag?.cancel()
+    drag = lastTap = null
+    tapped = false
+    view.classList.remove('panning')
+    fingers.delete(id)
+    if (!fingers.size && !start.gap && moved && p.time - start.time < 120)
+      api.panTo(start.left, start.top)
+    if (fingers.size) begin()
+  }
+
+  // UIKit can report the contact radius even when WebKit returns 1 × 1.
+  window.whyNotePalm = (x, y) => {
+    palm = { x, y, time: performance.now() }
+    for (const [id, p] of fingers)
+      if (distance(p, palm) < 30) discardPalm(id)
+  }
+
   function handle(e) {
     if (e.pointerType !== 'touch') {
+      if (e.pointerType === 'pen') penTime = performance.now()
       if (e.type === 'pointerdown') {
         stop()
         reset()
@@ -143,8 +177,20 @@ export function touchNavigation(canvas, view, api) {
     if (e.cancelable) e.preventDefault()
     const id = e.pointerId
     const p = point(e)
+    if (e.type === 'pointerdown' || e.type === 'pointermove') {
+      const now = performance.now()
+      const first = fingers.get(id)
+      p.initial = first?.initial ?? Math.max(e.width, e.height)
+      p.began = first?.began ?? p.time
+      if (palmContact(e.width, e.height, now - penTime < 300, p.time - p.began < 120 ? p.initial : 0) ||
+          (palm && now - palm.time < 100 && distance(p, palm) < 30)) {
+        discardPalm(id)
+        return
+      }
+    }
     if (e.type === 'pointerdown') {
       if (fingers.size >= 2 || (!drag && api.busy())) return
+      if (fingers.size && distance(center(), p) < 24) return
       stop()
       fingers.set(id, p)
       canvas.setPointerCapture(id)

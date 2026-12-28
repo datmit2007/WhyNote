@@ -700,6 +700,7 @@ window.onkeydown = (e) => {
   else if (!e.altKey) {
     const type = {
       v: 'select',
+      q: 'lasso',
       p: 'pen',
       e: 'erase',
       t: e.shiftKey ? 'text' : 'ruled',
@@ -737,6 +738,7 @@ window.addEventListener('flush', async () => {
 async function start() {
   const saved = await scan()
   if (saved) Object.assign(prefs, saved)
+  prefs.smoothing = 'strong'
   // Convert saved percentages once while retaining the physical document scale.
   if (saved && !saved.mode) {
     if (saved.zoom && saved.zoom !== 'fit')

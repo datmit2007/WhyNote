@@ -38,7 +38,18 @@ export async function device(ipad = false) {
         case 'list': return { pages: [...pages.keys()], folders: [...folders] }
         case 'prefs': return
         case 'folder': folders.add(p); return
-        case 'move': pages.set(args.to, pages.get(p)); pages.delete(p); return
+        case 'move':
+          if (!args.folder) { pages.set(args.to, pages.get(p)); pages.delete(p); return }
+          if (!folders.has(p) || folders.has(args.to)) throw Error('Invalid folder move')
+          for (const dir of [...folders]) if (dir === p || dir.startsWith(p + '/')) {
+            folders.delete(dir)
+            folders.add(args.to + dir.slice(p.length))
+          }
+          for (const path of [...pages.keys()]) if (path.startsWith(p + '/')) {
+            pages.set(args.to + path.slice(p.length), pages.get(path))
+            pages.delete(path)
+          }
+          return
         case 'new':
         case 'save': {
           if (pages.has(p) !== (op === 'save')) throw Error('Invalid write')

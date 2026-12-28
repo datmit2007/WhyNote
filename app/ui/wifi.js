@@ -1,7 +1,7 @@
 import { $, el, modal, toast, isIPad, host, button, icon, popup, hide } from './ui.js'
 import * as store from './store.js'
 import { settings, byPath, changed, fileTask, sharePage, byID } from './syncFiles.js'
-import { under } from './links.js'
+import { under, sharedScope } from './links.js'
 import { setup, pair, cancelPair, state, paused, now, skip, resolve, disconnect, reconnect } from './peer.js'
 
 const labels = {
@@ -15,6 +15,19 @@ const symbols = {
   pending: 'Clock', conflict: 'Alert',
 }
 let options, badge, openCard, pairing, renderKey
+function activeScope(link) {
+  if (!link) return null
+  const local = sharedScope(settings(), link.path)
+  if (local?.kind === 'notebook') return local
+  if (link.remoteScope?.kind === 'notebook') return link.remoteScope
+  return local || link.remoteScope || { kind: 'page' }
+}
+function scopeName(scope) {
+  if (!scope) return 'Not shared'
+  if (scope.kind === 'notebook') return 'Entire notebook'
+  if (scope.kind === 'folder') return scope.root ? 'Folder · ' + scope.root : 'Folder'
+  return 'This page'
+}
 function status(l) {
   if (l?.problem || l?.remoteIssue) return 'conflict'
   if (state.phase !== 'online') return state.phase
@@ -55,10 +68,16 @@ function refresh() {
   wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[attention ? 'conflict' : key]
   wifiButton.setAttribute('aria-label', wifiButton.dataset.tip)
   badge.hidden = !current && !attention
-  if (!badge.hidden) paint(badge, current ? key : 'conflict', labels[current ? key : 'conflict'])
+  const currentScope = activeScope(current)
+  if (!badge.hidden) {
+    const suffix = !currentScope ? '' : currentScope.kind === 'notebook' ? ' · Notebook' :
+      currentScope.kind === 'folder' ? ' · Folder' : ' · Page'
+    paint(badge, current ? key : 'conflict', labels[current ? key : 'conflict'] + suffix)
+    badge.dataset.tip = current ? scopeName(currentScope) : labels.conflict
+  }
   for (const row of document.querySelectorAll('#tree .page')) markPage(row)
   const stamp = JSON.stringify([state.phase, cfg.name, !!cfg.peer, cfg.disconnected, cfg.paused,
-    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules.length, state.issues.size, !!attention])
+    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, state.issues.size, !!attention])
   if (openCard?.isConnected) {
     if (stamp !== renderKey) fill(openCard)
     const time = openCard.querySelector('.syncTime')
@@ -126,11 +145,11 @@ function fill(card) {
       card.append(el('small', '', 'Reconnect on ' + cfg.name + ' to resume.'))
     if (cfg.disconnected) action(card, 'Reconnect', 'Wifi', reconnect)
     else if (!['online', 'disconnected'].includes(state.phase)) action(card, 'Retry connection', 'Refresh', reconnect)
-    card.append(el('hr'), el('small', 'syncCaption', current ? 'Current page · ' + store.title(store.path) : 'Sharing'),
+    card.append(el('hr'), el('small', 'syncCaption', current ? scopeName(activeScope(current)) : 'This page is not shared'),
       el('small', 'syncTime'))
     if (!cfg.disconnected && state.phase !== 'disconnected') {
       if (!paused()) {
-        action(card, current ? 'Share more…' : 'Share…', 'FilePlus', () => scope())
+        action(card, current ? 'Sharing scope…' : 'Share…', 'FilePlus', () => scope())
         if (cfg.links.length) action(card, 'Sync now', 'Refresh', () => { now(); hide() })
       }
       if (cfg.paused || !state.remotePaused) action(card, cfg.paused ? 'Resume sync' : 'Pause sync',
@@ -236,7 +255,11 @@ export function scope(folder = null, selected = store.path) {
   const cfg = settings(), dir = folder ?? store.parent(selected)
   if (!cfg?.peer) return wifi()
   const { body, submit } = modal('Share with ' + cfg.name)
-  let choice = 'page', keep = cfg.keep
+  const link = folder ? null : byPath(selected)
+  const active = link ? activeScope(link) : folder ? sharedScope(cfg, folder, true) : null
+  const current = active?.kind === 'notebook' ? 'all' :
+    active?.kind === 'folder' && dir ? 'folder' : link ? 'page' : null
+  let choice, keep = cfg.keep
   const rows = []
   let start
   const description = el('p')
@@ -246,9 +269,10 @@ export function scope(folder = null, selected = store.path) {
       b.setAttribute('aria-pressed', option === value)
       b.classList.toggle('sel', option === value)
     }
-    start.disabled = choice === 'page' && !!byPath(selected)
+    start.disabled = rows.some(([key, , covered]) => key === choice && covered)
+    structure.hidden = start.disabled
     if (start.disabled) {
-      description.textContent = 'This page is already linked. Choose another option to share more.'
+      description.textContent = 'Currently syncing · ' + scopeName(active)
       return
     }
     const count = pages().length
@@ -263,10 +287,22 @@ export function scope(folder = null, selected = store.path) {
     ...(!folder ? [['page', 'This page', 'FilePenLine', store.title(selected)]] : []),
     ...(dir ? [['folder', 'This folder', 'Folder', store.title(dir)]] : []),
     ['all', 'Entire notebook', 'NotebookPen', 'All folders'],
-  ]) rows.push([key, action(body, text, symbol, () => select(key), hint)])
-  toggle(body, 'Keep folder structure', keep, value => { keep = value })
+  ]) {
+    const covered = key === current || (key === 'page' && !!link) ||
+      (key === 'folder' && (current === 'all' || !!sharedScope(cfg, dir, true))) ||
+      (key === 'all' && cfg.rules.some(r => !r.root))
+    const note = key === current ? 'Active' : covered ? 'Included' : hint
+    const b = action(body, text, key === current ? 'Check' : symbol, () => select(key), note)
+    b.disabled = covered
+    if (key === current) b.classList.add('activeScope')
+    rows.push([key, b, covered])
+  }
+  const structure = toggle(body, 'Keep folder structure', keep, value => { keep = value })
   body.append(description)
   start = submit('Start sync', async () => {
+    if (choice === 'page' ? byPath(selected) :
+        choice === 'all' ? cfg.rules.some(r => !r.root) : sharedScope(cfg, dir, true))
+      throw Error('Already included in sync.')
     const list = pages()
     if (choice === 'page' && !store.library.pages.includes(selected))
       throw Error('Page moved. Choose it again.')
@@ -286,7 +322,7 @@ export function scope(folder = null, selected = store.path) {
     } finally { state.selecting = false }
     if (choice !== 'page') {
       const root = choice === 'all' ? '' : dir
-      cfg.rules = cfg.rules.filter(r => r.root !== root)
+      cfg.rules = cfg.rules.filter(r => r.root !== root && !under(r.root, root))
       cfg.rules.push({ root, keep })
     }
     cfg.keep = keep
@@ -295,7 +331,7 @@ export function scope(folder = null, selected = store.path) {
     await store.syncPrefs()
     toast('Sharing ' + list.length + (list.length === 1 ? ' page' : ' pages'))
   })
-  select(folder ? 'folder' : 'page')
+  select(current || (folder ? 'folder' : 'page'))
 }
 function stopLink(l) {
   const { body, submit } = modal('Stop syncing this page?')
@@ -305,6 +341,8 @@ function stopLink(l) {
 function manage() {
   const cfg = settings()
   const { body } = modal('Manage sharing')
+  const incoming = new Set(cfg.links.filter(l => l.remoteScope).map(l => scopeName(l.remoteScope)))
+  if (incoming.size) body.append(el('small', 'caption', 'From ' + cfg.name + ' · ' + [...incoming].join(', ')))
   if (cfg.rules.length) body.append(el('small', 'caption', 'Auto-share new pages'))
   if (!cfg.rules.length && !cfg.links.length) body.append(el('p', '', 'No shared pages.'))
   for (const rule of cfg.rules) action(body, rule.root || 'Entire notebook', 'Folder', () => {
@@ -326,7 +364,8 @@ function manage() {
     action(row, l.path, symbols[status(l)], () => {
       $('dialog').close()
       options.open(l.path)
-    }, labels[status(l)])
+    }, activeScope(l).kind === 'page' || status(l) !== 'done' ? labels[status(l)] :
+      activeScope(l).kind === 'notebook' ? 'Notebook' : 'Folder')
     button(row, 'Stop syncing ' + l.path, 'Unlink', () => stopLink(l))
     body.append(row)
   }

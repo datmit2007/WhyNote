@@ -1,14 +1,22 @@
-# WhyNote 1.0 · Windows and iPad
+# WhyNote 1.1 · Windows and iPad
 
-**[Download WhyNote 1.0 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.0.zip)** · Build 11
+**[Download WhyNote 1.1 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.1.zip)** · Build 12
 
 Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNote.exe**. Windows requires .NET Framework 4.8 and WebView2.
 
-**Updating from a preview** — Close WhyNote and back up the existing folder. Copy only `WhyNote.exe`, `app/ui` and `app/lib` into that folder, replacing the matching files. Keep `Notes`, `Exports`, `app/workspace.json` and `app/paired.dat` in place. Open the updated executable there to keep your notebook and pairing.
+**Updating from 1.0 or a preview** — Close WhyNote and back up the existing folder. Copy only `WhyNote.exe`, `app/ui` and `app/lib` into that folder, replacing the matching files. Keep `Notes`, `Exports`, `app/workspace.json` and `app/paired.dat` in place. Open the updated executable there to keep your notebook and pairing.
 
 **iPad** — Open `ipad/WhyNote.xcodeproj` on a Mac, choose your signing team and iPad, and run the WhyNote scheme. Use the same signing team and bundle ID to update in place. Development builds need to be signed again when their provisioning profile expires.
 
-## What changed in 1.0
+## What changed in 1.1
+
+- Choose **Lasso select** from Select or press **Q**. Loop around ink, images or text and drag the selection. On iPad, tap the active Select tool again to open its menu.
+- Ruling and ink now share page coordinates at every zoom level. New strokes use Steady. Hold a shape and drag to adjust it. The whole-stroke eraser catches small marks within four screen points of the ink.
+- iPad filters broad contacts while writing. The favourite color editor stays open as the keyboard appears.
+- Look beside **Synced** for **Page**, **Folder** or **Notebook**. Open **Wi-Fi → Sharing scope…** to check the active choice or expand it. Already included choices are disabled. Use **Manage sharing** to stop sharing.
+- With folder structure enabled, a rename carries over to the paired device. A folder containing private files stays in place. Previously duplicated folders are left alone.
+
+## Changes in 1.0
 
 - Hold a page, tab or folder for half a second to open its menu. Right-click works too. Export or copy a different page without first switching to it.
 - Renaming and moving pages keeps Back and Forward available. Esc closes search without changing the active tool.
@@ -16,7 +24,7 @@ Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNot
 
 ## Local Wi-Fi sync
 
-1. Update both devices to WhyNote 1.0. If the devices are already paired, keep the current pairing. On the same private Wi-Fi, open **Wi-Fi** beside the bookmark on Windows and choose **Show QR code**. On iPad choose **Wi-Fi → Scan QR code**. Keep the invitation private. Pairing by itself shares no pages.
+1. Update both devices to WhyNote 1.1. If the devices are already paired, keep the current pairing. On the same private Wi-Fi, open **Wi-Fi** beside the bookmark on Windows and choose **Show QR code**. On iPad choose **Wi-Fi → Scan QR code**. Keep the invitation private. Pairing by itself shares no pages.
 2. On either device, open the page you want, choose **Wi-Fi → Share…** and select **This page**, **This folder** (inside a folder) or **Entire notebook**. Review the scope and **Keep folder structure**, then choose **Start sync**. Open the received page from the sidebar. Folder and notebook shares also include new pages created there on the device that selected the scope.
 3. Both copies are editable. Switch tabs freely. **Saved** means the local file was written. **Synced** means the other device has caught up. Use **Manage sharing** to check other pages. **Pause sync** is temporary. **Stop syncing this page** keeps both local copies.
 4. Keep both apps running and WhyNote visible on iPad. Independent edits merge after reconnection. If the same object was changed differently, use **Review changes** on the indicated device. Keep a separate backup of important notes.
@@ -25,8 +33,8 @@ One Windows installation and one iPad can pair at a time. No account or internet
 
 ## Writing
 
-- **P** selects the pen. Hover over the nib to pick a width and smoothing level. **Natural** is the default. **Steady** filters more jitter. **Off** follows the input samples. New settings apply to new strokes only.
-- **Hold to shape** in the Pen menu turns a single stroke into a line, circle, upright rectangle or square root sign with a top bar. Pause for 450 ms before lifting the pen. Continue moving to return to freehand.
+- **P** selects the pen. Open the pen menu to pick a width. **Steady** smoothing applies to new strokes only.
+- **Hold to shape** in the Pen menu turns a single stroke into a line, circle, upright rectangle or square root sign with a top bar. Pause for 450 ms before lifting the pen. After it snaps, drag to change the direction and length of the line, resize the circle or rectangle, or adjust the bar above the square root. Lift to finish.
 - In the eraser menu, choose **Whole stroke** or **Partial**. Select Small, Medium or Large to cut ink only. Ctrl+Z restores the entire sweep.
 - **H** highlights, **E** selects the eraser, **L** draws a straight line. Hold **Shift** while starting a pen stroke for a temporary line.
 - The palette button keeps **Ink** and **Highlighter** colors separate. Ink also applies to text and straight lines. Under **Favourite colors**, use **+** to enter a value like `#E4B86F` or `228, 184, 111`. Choose **Edit** to remove a favourite.
@@ -56,7 +64,7 @@ One Windows installation and one iPad can pair at a time. No account or internet
 
 ## Source
 
-The `main` branch contains both platforms. The `windows-1.0` branch holds the ready-to-run Windows package. The older development branches are retained for reference.
+The `main` branch contains both platforms. The `windows-1.1` branch holds the ready-to-run Windows package. The older development branches are retained for reference.
 
 - **app/ui/** contains the interface, drawing tools, stroke filter and PDF layout. **app/windows/** contains the C# host and file handling. Close WhyNote before running **app/windows/build.ps1** to rebuild the executable. To regenerate the icon resources after editing the mark, run **node app/windows/icon.cjs** with sharp installed before rebuilding.
 - **app/lib/** contains the WebView2 SDK runtime files and licenses for WebView2, Lucide and iA Writer Quattro. Keep personal references in **app/design/** private.

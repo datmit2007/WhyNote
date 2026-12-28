@@ -473,21 +473,11 @@ nav .break {
 #paper.noGuide:not(.aligning):before {
   border-right: none;
 }
-#paper[data-pattern='lines'] {
-  background-image: linear-gradient(transparent calc(100% - 1px), var(--rule) 0);
-  background-size: 100% var(--gap);
-  background-position: 0 calc(var(--scale) * var(--rule-start) + 1px);
-}
-#paper[data-pattern='dots'] {
-  background-image: radial-gradient(var(--rule) 1.25px, transparent 1.5px);
-  background-size: calc(var(--gap) / 2) calc(var(--gap) / 2);
-}
-#paper[data-pattern='grid'] {
-  background-image:
-    linear-gradient(var(--rule) 1px, transparent 1px),
-    linear-gradient(90deg, var(--rule) 1px, transparent 1px);
-  background-size: calc(var(--gap) / 2) calc(var(--gap) / 2);
-  background-position: calc(var(--scale) * 11px) calc(var(--scale) * var(--rule-start));
+#ruling {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
 }
 #canvas {
   display: block;

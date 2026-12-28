@@ -34,6 +34,23 @@ module.exports = async ({ p, click, shot, flush, go, enter }) => {
       .evaluateAll((nodes) => nodes.map((n) => Number(n.getAttribute('y'))))
   assert.deepEqual(await ys(), [21, 80])
   assert.equal(await p.locator('#canvas text[data-ruled]').getAttribute('x'), '57')
+  const aligned = await p.evaluate(async () => {
+    const drawing = await import('./drawing.js')
+    const guide = document.querySelector('#ruling')
+    const canvas = document.querySelector('#canvas')
+    const original = (await import('./store.js')).prefs.zoom
+    try {
+      return ['83.9%', '100%', '212.9%'].every(zoom => {
+        drawing.layout(zoom)
+        const row = 21 + 50 * 59
+        const point = new DOMPoint(0, row)
+        const screenY = node => point.matrixTransform(node.getScreenCTM()).y
+        return guide.firstChild.getAttribute('d').includes('M0 ' + row + 'H') &&
+          Math.abs(screenY(guide) - screenY(canvas)) < 0.01
+      })
+    } finally { drawing.layout(original) }
+  })
+  assert.ok(aligned)
   await shot('RuledSaved')
   await p.keyboard.press('t')
   await clickRow(77, 480)
