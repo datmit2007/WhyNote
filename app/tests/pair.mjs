@@ -294,3 +294,39 @@ test('a pending folder rename is discarded when its last page is unlinked before
   assert.ok(pad.pages.has('Stats/Exam'))
   assert.ok(!pad.folders.has('Drafts'))
 })
+
+test('speed is shared, per-stroke delivery uses one patch, stale desktop edits reconcile', async t => {
+  const { pc, pad } = await paired(t)
+  const page = 'Teaching'
+  await pc.store.create(page)
+  await pc.store.load(page)
+  await pc.syncFiles.sharePage(page, true)
+  pc.peer.setSpeed('continuous')
+  await pad.sync()
+  await pad.store.load(page)
+  await pad.sync()
+  assert.equal(pad.peer.syncSpeed(), 'continuous')
+  pad.peer.setSpeed('stroke')
+  await pad.sync()
+  assert.equal(pc.peer.syncSpeed(), 'stroke')
+  const ops = []
+  pad.target = { request: text => { ops.push(JSON.parse(text).op); return pc.request(text) } }
+  const add = (d, id) => { d.store.doc.items.push(ink(id)); d.store.dirty() }
+  pad.busy = true
+  add(pad, 'one')
+  pad.time += 200
+  await pad.tick()
+  assert.deepEqual(ops, ['put'])
+  assert.equal(pc.store.doc.items[0].id, 'one')
+  pad.busy = false
+  add(pc, 'desktop')
+  add(pad, 'two')
+  pad.time += 200
+  await pad.tick()
+  assert.equal(pc.store.doc.items.length, 3)
+  assert.deepEqual(pc.store.doc.items, pad.store.doc.items)
+  pc.peer.setSpeed('standard')
+  await pad.sync()
+  assert.equal(pad.peer.syncSpeed(), 'standard')
+  assert.equal(pad.peer.state.issues.size, 0)
+})

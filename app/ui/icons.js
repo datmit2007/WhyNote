@@ -6,6 +6,7 @@ export const icons = {
   Pause: '<path d="M8 5v14m8-14v14"/>',
   Play: '<path d="M6 4v16l13-8Z"/>',
   Alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4v-.1"/>',
+  Zap: '<path d="M13.5 2 4 13h7l-.6 9L20 11h-7.3z"/>',
   Clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   Qr: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4m-7 3v1m7-8v1m-3 7h3"/>',
   Scan: '<path d="M3 8V4h5m8 0h5v4m0 8v4h-5m-8 0H3v-4m1-4h16"/>',

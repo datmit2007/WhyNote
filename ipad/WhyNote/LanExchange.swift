@@ -47,7 +47,7 @@ final class LanExchange {
     enum Failure: LocalizedError {
         case invalid, large
         var errorDescription: String? {
-            self == .invalid ? "Check the invitation from Windows." : "Page too large for Wi-Fi sync."
+            self == .invalid ? "Check the desktop invitation." : "Page too large for Wi-Fi sync."
         }
     }
 

@@ -1,8 +1,9 @@
 import { firstRule as RULE_START, ruling, align, visualLines, lineMetrics } from './ruled.js'
 import { recognize, adjustShape, cutInk, strokeEraser, encircled } from './geometry.js'
-import { $, el, segments, hide, toast, isIPad } from './ui.js'
+import { $, el, button, segments, hide, toast, isIPad, isMac } from './ui.js'
 import { touchNavigation } from './touch.js'
 import { incomingSteps, receivedStrokes, rememberStrokes, toggleStroke } from './remoteUndo.js'
+import { equal } from './sync.js'
 import { stroke } from './ink.js'
 import { scrollbars } from './scrollbars.js'
 import { doc, path, prefs, assets, dirty, remember, updateStatus } from './store.js'
@@ -281,9 +282,20 @@ export function redrawRemote(before) {
     rememberStrokes(doc.id, undo)
   }
   redo = []
-  selection.clear()
-  paperStyle()
-  redraw()
+  // Ordinary live ink only appends layers. Preserve existing image and
+  // text nodes, and keep a teacher's selection when its objects are intact.
+  if (doc.items.length > before.items.length && equal(doc.paper, before.paper) &&
+      before.items.every((item, index) => equal(item, doc.items[index]))) {
+    const added = doc.items.slice(before.items.length)
+    doc.items = before.items.concat(added)
+    for (const item of added) drawObject(item)
+    showSelection()
+    changed()
+  } else {
+    selection.clear()
+    paperStyle()
+    redraw()
+  }
   grow(0, extent())
 }
 export function reset() {
@@ -317,6 +329,7 @@ new ResizeObserver(() => {
   }
 }).observe(view)
 view.onscroll = () => {
+  if (tool === 'lasso') positionBar()
   if (!doc) return
   if (view.scrollTop + view.clientHeight > height * scale - 500) {
     height += 2400
@@ -345,6 +358,17 @@ view.onwheel = (e) => {
     e.clientY - r.top,
     e.clientX - r.left
   )
+}
+if (isMac) {
+  let initial
+  view.addEventListener('gesturestart', e => { e.preventDefault(); initial = scale })
+  view.addEventListener('gesturechange', e => {
+    e.preventDefault()
+    if (!act && initial) {
+      const box = view.getBoundingClientRect()
+      layout(clamp(Math.round(initial * e.scale * 100), 25, 250) + '%', e.clientY - box.top, e.clientX - box.left)
+    }
+  })
 }
 function eraseCursor() {
   if (tool !== 'erase') return
@@ -395,10 +419,8 @@ export function choose(t) {
           ? 'text'
           : 'crosshair'
   eraseCursor()
-  if (tool !== 'select') {
-    selection.clear()
-    showSelection()
-  }
+  if (tool !== 'select') selection.clear()
+  showSelection()
   notify()
 }
 export const canUndo = () => undo.length > 0,
@@ -521,8 +543,54 @@ function outline(r, image = false) {
     })
   )
 }
+// Keep the group intact. Its horizontal target is defined by the page,
+// independent of the viewport, guide visibility and zoom.
+function centerSelection() {
+  if (act || !selection.size || tool !== 'lasso') return
+  const r = rect()
+  const x = LEFT + (WRITE - r.w) / 2
+  if (x < 0 || Math.abs(x - r.x) < 0.01) return
+  const moved = new Set()
+  const items = doc.items.map(o => {
+    if (!selection.has(o)) return o
+    const next = { ...o, x: x + (o.x - r.x) }
+    moved.add(next)
+    return next
+  })
+  selection = moved
+  grow(x + r.w + 12, r.y + r.h)
+  commit(items)
+  const mid = (LEFT + WRITE / 2) * scale
+  if (mid < view.scrollLeft || mid > view.scrollLeft + view.clientWidth)
+    panTo(Math.max(0, mid - view.clientWidth / 2), view.scrollTop)
+}
+const selectionBar = el('div', 'selectionBar')
+selectionBar.hidden = true
+selectionBar.setAttribute('role', 'group')
+selectionBar.setAttribute('aria-label', 'Lasso actions')
+$('workspace').append(selectionBar)
+const centerButton = button(selectionBar, 'Center between guides', 'AlignCenter', centerSelection)
+centerButton.append('Center')
+button(selectionBar, 'Delete selection', 'Trash2', removeSelection).append('Delete')
+function positionBar() {
+  selectionBar.hidden = true
+  if (tool !== 'lasso' || !selection.size || act) return
+  const r = rect(), bounds = view.getBoundingClientRect(), paper = canvas.getBoundingClientRect()
+  const left = paper.left - bounds.left + r.x * scale, top = paper.top - bounds.top + r.y * scale
+  const bottom = top + r.h * scale
+  if (bottom < 0 || top > bounds.height || left > bounds.width || left + r.w * scale < 0) return
+  const offset = LEFT + (WRITE - r.w) / 2
+  centerButton.disabled = offset < 0 || Math.abs(offset - r.x) < 0.01
+  centerButton.dataset.tip = offset < 0 ? 'Selection is too wide' : 'Center between guides'
+  selectionBar.hidden = false
+  const w = selectionBar.offsetWidth, h = selectionBar.offsetHeight
+  selectionBar.style.left = Math.max(6, Math.min(left + (r.w * scale - w) / 2, bounds.width - w - 10)) + 'px'
+  selectionBar.style.top = (top >= h + 18 ? top - h - 12 : Math.max(6, Math.min(bottom + 12, bounds.height - h - 12))) + 'px'
+}
 function showSelection(preview) {
-  if (isIPad && !preview) $('removeSelection').hidden = !selection.size
+  if (preview) selectionBar.hidden = true
+  else positionBar()
+  if (isIPad && !preview) $('removeSelection').hidden = !selection.size || tool === 'lasso'
   clearHandles()
   if (!selection.size) return
   const obj = [...selection][0]
@@ -747,6 +815,7 @@ function down(e) {
     act.erase(x, y)
     return
   }
+  selectionBar.hidden = true
   if (type === 'lasso') {
     const r = selection.size && rect()
     if (r && x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4) {
@@ -974,7 +1043,7 @@ export function finish() {
       })
     selection = next
     commit(list)
-  } else if (a.type === 'move' || a.type === 'scale') showSelection()
+  } else if (a.type === 'move' || a.type === 'scale' || a.type === 'hand') showSelection()
 }
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Alt') canvas.classList.add('annotate')

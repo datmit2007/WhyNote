@@ -26,6 +26,7 @@ execFileSync(
     '/reference:Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll',
     path.join(app, 'windows/Library.cs'),
     path.join(app, 'windows/LanServer.cs'),
+    path.join(app, 'windows/Updates.cs'),
     path.join(app, 'windows/WhyNote.cs'),
     path.join(__dirname, 'WindowChecks.cs'),
   ],

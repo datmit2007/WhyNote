@@ -13,15 +13,16 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 
 [assembly: AssemblyTitle("WhyNote")]
 [assembly: AssemblyProduct("WhyNote")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.12")]
-[assembly: AssemblyInformationalVersion("1.1")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.13")]
+[assembly: AssemblyInformationalVersion("1.2")]
 
 static class Program {
     public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool SetDllDirectory(string path);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [STAThread] static void Main(string[] args){
+        if(args.Length==2 && args[0]=="--finish-update"){Updates.Finish(args[1]);return;}
         string file=args.Length==1?Path.GetFullPath(args[0]):null;
         Directory.SetCurrentDirectory(Home);
         var lib=Path.Combine(Home,"app","lib");
@@ -43,6 +44,7 @@ class Window:Form {
     readonly Library library=new Library(Program.Home);
     readonly SemaphoreSlim queue=new SemaphoreSlim(1,1);
     LanServer sharing;
+    readonly Updates updates=new Updates();
     WebView2 web;
     CoreWebView2 core;
     bool ready,exiting,closing;
@@ -246,12 +248,30 @@ class Window:Form {
     async void Receive(object sender,CoreWebView2WebMessageReceivedEventArgs e){
         if(e.Source!=Origin||core.Source!=Origin)return;
         string raw=e.WebMessageAsJson;
-        await queue.WaitAsync();
+        // Keep file requests in arrival order. A slow update check must
+        // never hold the notebook lock or delay a live Wi-Fi reply.
+        bool locked=!raw.StartsWith("{\"op\":\"update",StringComparison.Ordinal);
+        if(locked)await queue.WaitAsync();
         object id=null;
         try{
             var m=await Task.Run(()=>Library.Json().Deserialize<Map>(raw));
             string op=(string)m["op"];id=m["seq"];object result=null;
+            if(!locked&&!op.StartsWith("update",StringComparison.Ordinal)){
+                await queue.WaitAsync();
+                locked=true;
+            }
             switch(op){
+                case "updateConnect":
+                case "updateCheck":
+                    string input=op=="updateConnect"?Updates.Prompt(this):null;
+                    result=await Task.Run(()=>updates.Check(input));
+                    break;
+                case "updateDownload":await Task.Run(()=>updates.Download());break;
+                case "updateInstall":
+                    if(!locked)await queue.WaitAsync();
+                    locked=true;
+                    updates.Install();
+                    exiting=true; Close(); return;
                 case "ready":ready=true;foreach(var request in requests)SignalOpen();break;
                 case "openPage":
                     string file=requests.Dequeue();
@@ -303,6 +323,6 @@ class Window:Form {
             var reply=await Task.Run(()=>Library.Json().Serialize(new {seq=id,result}));
             if(!exiting)core.PostWebMessageAsJson(reply);
         }catch(Exception err){if(!exiting)core.PostWebMessageAsJson(Library.Json().Serialize(new {seq=id,error=err.Message}));}
-        finally{queue.Release();}
+        finally{if(locked)queue.Release();}
     }
 }

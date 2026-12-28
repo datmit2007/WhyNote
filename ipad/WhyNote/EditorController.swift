@@ -200,7 +200,7 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
                 scanner.delegate = self
                 scanner.navigationItem.leftBarButtonItem = UIBarButtonItem(
                     barButtonSystemItem: .cancel, target: self, action: #selector(cancelScanner))
-                scanner.title = "Scan the Windows invitation"
+                scanner.title = "Scan the desktop invitation"
                 let nav = UINavigationController(rootViewController: scanner)
                 nav.isModalInPresentation = true
                 scanReply = replyHandler

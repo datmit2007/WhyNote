@@ -1,4 +1,4 @@
-import { $, el, button, host, menu, modal, promptName, hide, toast, icon, isIPad } from './ui.js'
+import { $, el, button, host, menu, modal, promptName, hide, toast, icon, isIPad, isMac } from './ui.js'
 import {
   prefs,
   library,
@@ -427,7 +427,7 @@ function remove(id, folder = false) {
     el(
       'p',
       '',
-      folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad ? 'Recently Deleted?' : 'the Recycle Bin?')
+      folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad || isMac ? 'Recently Deleted?' : 'the Recycle Bin?')
     )
   )
   if (!folder && prefs.wifi?.links.some(l => l.path === id))
@@ -707,7 +707,7 @@ window.onkeydown = (e) => {
       h: 'mark',
       l: 'line',
     }[k]
-    fn = type ? () => choose(type) : { delete: removeSelection, f2: () => rename(), f11: focus }[k]
+    fn = type ? () => choose(type) : { delete: removeSelection, backspace: isMac ? removeSelection : null, f2: () => rename(), f11: focus }[k]
   }
   if (fn) {
     e.preventDefault()
@@ -721,11 +721,12 @@ async function saveWorkspace() {
   $('inlineName')?.blur()
   if (creating) await creating
   if (pendingRename) await pendingRename
+  await settled()
   finish()
   await flush()
   await syncPrefs()
 }
-if (isIPad) window.whyNoteSave = saveWorkspace
+window.whyNoteSave = saveWorkspace
 window.addEventListener('flush', async () => {
   try {
     await saveWorkspace()
@@ -785,9 +786,13 @@ async function start() {
     toast('Could not open ' + first + ' · ' + e.message)
   }
   await host('ready')
+  if (!isIPad) {
+    const { autoCheck } = await import('./updates.js')
+    autoCheck(() => settings('Updates'))
+  }
   setupWifi({
     open: go, refresh: renderNav,
-    blocked: () => switching || !!pendingRename || !!creating,
+    blocked: () => document.body.inert || switching || !!pendingRename || !!creating,
   })
 }
 start().catch((e) => {

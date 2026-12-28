@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the Wi-Fi invitation shown in WhyNote on your Windows PC.</string>
+	<string>Scan the Wi-Fi invitation shown in WhyNote on your computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Sync the selected WhyNote page with your Windows PC over local Wi-Fi.</string>
+	<string>Sync the selected WhyNote page with your computer over local Wi-Fi.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

@@ -50,6 +50,7 @@ async function test() {
     })
     await p.exposeFunction('testHost', async (m) => {
       if (m.op === 'ready' || m.op === 'exit' || m.op === 'frame') return { result: true }
+      if (m.op === 'updateCheck') return { result: { connected: false } }
       if (m.op === 'pdf') {
         await p.pdf({
           path: path.join(shots, m.name + '.pdf'),
@@ -115,6 +116,8 @@ async function test() {
     assert.equal(await p.locator('#zoom').innerText(), '100%')
     assert.equal(await p.locator('#canvas image').getAttribute('width'), '1014')
     assert.equal((await p.locator('#canvas image').boundingBox()).width, 1014)
+    if (process.env.WHYNOTE_RELEASE)
+      return await require('./release.cjs')({p, click, shot, wait, errors})
     if (process.env.WHYNOTE_NAV)
       return await require('./navigation.cjs')({ p, click, wait, flush, errors })
     if (process.env.WHYNOTE_COLORS)
