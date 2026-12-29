@@ -36,8 +36,16 @@ final class LanExchange {
             complete(Data(digest) == pin)
         }, queue)
         var target = NWEndpoint.Host.ipv4(ip)
-        if let computer, computer.range(of: "^[a-zA-Z0-9-]{1,63}$", options: .regularExpression) != nil {
-            target = NWEndpoint.Host(computer + ".local")
+        if let computer {
+            // Older pairings saved the Mac display name rather than its Bonjour label.
+            // Keep the original IP route and certificate pin for both attempts.
+            let label = computer.folding(options: .diacriticInsensitive, locale: nil)
+                .replacingOccurrences(of: "[’']", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "[^a-zA-Z0-9-]+", with: "-", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            if (1...63).contains(label.utf8.count) {
+                target = NWEndpoint.Host(label + ".local")
+            }
         }
         connection = NWConnection(host: target, port: port, using: NWParameters(tls: tls))
         let header = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
