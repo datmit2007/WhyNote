@@ -329,7 +329,7 @@ new ResizeObserver(() => {
   }
 }).observe(view)
 view.onscroll = () => {
-  if (tool === 'lasso') positionBar()
+  if (tool === 'lasso' || tool === 'select') positionBar()
   if (!doc) return
   if (view.scrollTop + view.clientHeight > height * scale - 500) {
     height += 2400
@@ -546,7 +546,7 @@ function outline(r, image = false) {
 // Keep the group intact. Its horizontal target is defined by the page,
 // independent of the viewport, guide visibility and zoom.
 function centerSelection() {
-  if (act || !selection.size || tool !== 'lasso') return
+  if (act || !selection.size || !['lasso', 'select'].includes(tool)) return
   const r = rect()
   const x = LEFT + (WRITE - r.w) / 2
   if (x < 0 || Math.abs(x - r.x) < 0.01) return
@@ -567,14 +567,14 @@ function centerSelection() {
 const selectionBar = el('div', 'selectionBar')
 selectionBar.hidden = true
 selectionBar.setAttribute('role', 'group')
-selectionBar.setAttribute('aria-label', 'Lasso actions')
+selectionBar.setAttribute('aria-label', 'Selection actions')
 $('workspace').append(selectionBar)
 const centerButton = button(selectionBar, 'Center between guides', 'AlignCenter', centerSelection)
 centerButton.append('Center')
 button(selectionBar, 'Delete selection', 'Trash2', removeSelection).append('Delete')
 function positionBar() {
   selectionBar.hidden = true
-  if (tool !== 'lasso' || !selection.size || act) return
+  if (!['lasso', 'select'].includes(tool) || !selection.size || act) return
   const r = rect(), bounds = view.getBoundingClientRect(), paper = canvas.getBoundingClientRect()
   const left = paper.left - bounds.left + r.x * scale, top = paper.top - bounds.top + r.y * scale
   const bottom = top + r.h * scale
@@ -590,7 +590,6 @@ function positionBar() {
 function showSelection(preview) {
   if (preview) selectionBar.hidden = true
   else positionBar()
-  if (isIPad && !preview) $('removeSelection').hidden = !selection.size || tool === 'lasso'
   clearHandles()
   if (!selection.size) return
   const obj = [...selection][0]
