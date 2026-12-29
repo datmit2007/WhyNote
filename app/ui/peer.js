@@ -1,5 +1,6 @@
 import { host as bridge, isIPad, isMac, toast } from './ui.js'
 import * as store from './store.js'
+import { fits, tooLarge, sendPage, fetchPage, transferBuffer } from './transfer.js'
 import { equal } from './sync.js'
 import { respond, reconcile, push, media, combine } from './exchange.js'
 import { label, chooseName, plan, scopePages, summary, unlink } from './links.js'
@@ -17,6 +18,8 @@ function createSession(slot) {
   const state = {
     phase: 'idle', last: 0, issues: new Map(), busy: new Set(), remotePaused: false,
   }
+  const transfer = transferBuffer()
+  let multipart = false, viaService = false
   let invite, name, lastContact = 0, next = 0, running = false, generation = 0
   let serving = false, reconnectAt = 0, useName = false, challenge
   const pending = new Map()
@@ -66,7 +69,7 @@ function createSession(slot) {
     phase('online')
   }
   function wire(op, args = {}) {
-    return { op, version: 3, device: settings().self, name, ...args }
+    return { op, version: 3, device: settings().self, name, multipart: true, macService: isMac, ...args }
   }
   function checkDevice(message) {
     if (message.version !== 3 || !message.device || typeof message.device !== 'string')
@@ -75,6 +78,15 @@ function createSession(slot) {
     if (message.device === cfg.self || message.device === config(1 - slot)?.peer)
       throw Error('This device is already paired.')
     if (cfg.peer && cfg.peer !== message.device) throw Error('Forget the previous device before pairing.')
+    multipart = message.multipart === true
+    if (client && typeof message.macService === 'boolean' && cfg.macService !== message.macService) {
+      cfg.macService = message.macService
+      store.remember()
+    }
+    if (message.name && message.name !== cfg.name && !['Mac', 'Windows', 'iPad'].includes(message.name)) {
+      cfg.name = String(message.name).slice(0, 64)
+      store.remember()
+    }
     if (!cfg.peer) {
       cfg.peer = message.device
       cfg.name = String(message.name || 'WhyNote').slice(0, 64)
@@ -85,25 +97,43 @@ function createSession(slot) {
   async function send(op, args = {}) {
     const current = generation
     const text = JSON.stringify(wire(op, args))
-    if (new TextEncoder().encode(text).length > 16777216) throw Error('Update exceeds the 16 MB transfer limit.')
+    const active = () => current === generation && !paused() && !settings().disconnected
+    if (!fits(text)) {
+      if (!multipart || (op !== 'put' && op !== 'offer')) throw Error(tooLarge)
+      const id = args.page || args.peer?.id, link = byID(id)
+      const tag = link?.tag
+      const result = await sendPage(text, send, () => active() && link && byID(id) === link && link.tag === tag)
+      if (!result) throw retry
+      return result
+    }
     let raw
     try {
       raw = await host('lanExchange', {
-        invite, text, ...(useName ? { computer: settings().name } : {}),
+        invite, text, ...(viaService ? { service: true } : useName ? { computer: settings().name } : {}),
       })
     } catch {
       if (current !== generation) throw retry
       // Keep using the last working route, including for subsequent writes.
       // Only retry discovery on a read-only handshake, never replay a put.
-      if (settings().peer && settings().name) useName = !useName
-      throw Object.assign(Error('Check Wi-Fi and Local Network access.'), { offline: true })
+      if (settings().peer && settings().name) {
+        if (viaService) viaService = useName = false
+        else if (useName && isIPad && settings().macService !== false) { viaService = true; useName = false }
+        else useName = !useName
+      }
+      throw Object.assign(Error('Cannot reach ' + (settings().name || 'the computer') +
+        '. Check that WhyNote is open on the same Wi-Fi and Local Network access is allowed.'), { offline: true })
     }
     if (current !== generation) throw retry
     const result = JSON.parse(raw)
     if (result.error) throw Error(result.error === 'Pair these devices again.' ?
-      'Check that both devices use WhyNote 1.3.' : result.error)
+      'Check that both devices use WhyNote 1.3 or later.' : result.error)
     if (result.retry) throw retry
     if (result.disconnected) { phase('disconnected'); throw retry }
+    if (op === 'get' && result.transfer) {
+      const page = await fetchPage(result, send, active)
+      if (!page || !active()) throw retry
+      return page
+    }
     if (op !== 'bye' && op !== 'pair' && op !== 'hello') contact()
     return result
   }
@@ -151,18 +181,21 @@ function createSession(slot) {
       if (!notebook) cfg.future = []
       changed()
     }
-    for (const l of [...cfg.links]) if (message.removed.includes(l.key)) {
+    const removed = new Set(message.removed)
+    for (const l of [...cfg.links]) if (removed.has(l.key)) {
       unlink(cfg, l)
       pending.delete(l.id)
       changed()
     }
     for (const [id, issue] of state.issues)
-      if (message.removed.includes(issue.peer.key)) state.issues.delete(id)
+      if (removed.has(issue.peer.key)) state.issues.delete(id)
     const problems = new Set(message.problems)
     for (const l of cfg.links) l.remoteIssue = problems.has(l.id)
+    const index = new Map(cfg.links.map(l => [l.id, l]))
+    const stopped = new Set(cfg.removed)
     for (const peer of message.links) {
-      const l = byID(peer.id)
-      if (!l || cfg.removed.includes(peer.key)) continue
+      const l = index.get(peer.id)
+      if (!l || stopped.has(peer.key)) continue
       // A third device may have resolved the competing versions. Recheck
       // once against the new revisions instead of leaving a stale warning.
       if (l.problemAt && (l.problemAt.local !== l.tag || l.problemAt.remote !== peer.tag)) {
@@ -217,7 +250,7 @@ function createSession(slot) {
     const moves = (message.moves || []).filter(m => !cfg.receipts.includes(m.id))
     // Until the other side confirms a rename it may still list the old root.
     const stale = f => outstanding.some(m => f === m.from || f.startsWith(m.from + '/'))
-    const missing = () => list.filter(f => !stale(f) && !store.library.folders.includes(f))
+    const missing = () => list.filter(f => !stale(f) && !cfg.hiddenFolders.includes(f) && !store.library.folders.includes(f))
     if (moves.length || missing().length) {
       await fileTask(async () => {
         for (const move of moves) {
@@ -298,7 +331,7 @@ function createSession(slot) {
       contact()
       return wire('paired')
     }
-    if (message.version !== 3) throw Error('Update all devices to WhyNote 1.3.')
+    if (message.version !== 3) throw Error('Update all devices to WhyNote 1.3 or later.')
     if (!cfg.peer || cfg.peer !== message.device)
       throw Error('Pair these devices again.')
     if (message.op === 'bye') {
@@ -324,6 +357,13 @@ function createSession(slot) {
     }
     contact()
     if (paused() || serving) throw retry
+    if (['readPiece','piece','complete'].includes(message.op)) {
+      const part = transfer.take(message, byID)
+      if (!part) throw retry
+      if (message.op !== 'complete') return part
+      if (!['offer','put'].includes(part.op) || part.device !== cfg.peer || part.version !== 3) throw retry
+      message = part
+    }
     serving = true
     const m = message.peer
     try {
@@ -364,7 +404,14 @@ function createSession(slot) {
     } finally { serving = false }
   }
   async function desktopReply(text) {
-    try { return JSON.stringify(await serve(JSON.parse(text))) }
+    try {
+      const request = JSON.parse(text)
+      const response = await serve(request)
+      const data = JSON.stringify(response)
+      if (fits(data)) return data
+      if (request.op !== 'get' || !request.multipart) return JSON.stringify({ error: tooLarge })
+      return JSON.stringify(transfer.offer(data, request.page, request.key, response.tag))
+    }
     catch (e) { return JSON.stringify(e === retry ? { retry: true } : { error: e.message }) }
   }
   if (!client) {
@@ -517,12 +564,15 @@ function createSession(slot) {
       checkDevice(remote)
       if (remote.challenge) throw retry
     }
+    const route = viaService ? 'service' : useName ? 'name' : 'address'
+    if (cfg.route !== route) { cfg.route = route; store.remember() }
     lastHello = Date.now()
     contact()
     readManifest(remote)
     if (paused() || state.selecting) return
     await fillFolders(remote)
-    const offered = remote.links.filter(o => !cfg.removed.includes(o.key))
+    const removed = new Set(cfg.removed)
+    const offered = remote.links.filter(o => !removed.has(o.key))
     const tasks = plan(cfg.links, offered, store.path)
       .filter(({ link, peer }) => !link?.remoteIssue && !state.issues.has((link || peer).id))
     for (const { link, peer } of tasks.slice(0, 6)) {
@@ -620,7 +670,7 @@ function createSession(slot) {
       invite = await host('lanStart', code ? { reverse: code } : {})
       return invite
     }
-    useName = false
+    useName = viaService = false
     invite = code
     const reply = await send('pair', { paired: config(1 - slot)?.peer })
     if (reply.device === config(1 - slot)?.peer || reply.device === settings().self)
@@ -643,6 +693,7 @@ function createSession(slot) {
   async function disconnect(forget = false) {
     const cfg = settings()
     cfg.disconnected = true
+    transfer.clear()
     generation++
     if (client && invite) send('bye').catch(() => {})
     phase('disconnected')
@@ -654,10 +705,13 @@ function createSession(slot) {
       state.remotePaused = false
       state.issues.clear()
       delete cfg.speed
+      delete cfg.route
+      delete cfg.macService
+      multipart = viaService = useName = false
       baseline = null
       duplicates.clear()
       pending.clear()
-      Object.assign(cfg, { future: [], incomingNotebook: false, returnNew: true, peer: null, disconnected: false, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [] })
+      Object.assign(cfg, { future: [], incomingNotebook: false, returnNew: true, peer: null, disconnected: false, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [], hiddenFolders: [] })
       phase('idle')
     }
     await store.syncPrefs()
@@ -665,6 +719,19 @@ function createSession(slot) {
   function setup(options) {
     initFiles(options)
     const cfg = settings()
+    window.addEventListener('stopPage', ({ detail: { path, to } }) => {
+      const link = files[slot].byPath(path)
+      if (link) skip(link)
+      cfg.future = cfg.future.filter(e => e.folder || e.path !== path)
+      if (!cfg.exclude.includes(to)) cfg.exclude.push(to)
+      changed()
+    })
+    window.addEventListener('notebookTrash', ({ detail }) => {
+      if (detail.folder) return
+      for (const [id, issue] of state.issues)
+        if (!byID(id) && cfg.removed.includes(issue.peer.key)) state.issues.delete(id)
+      for (const id of pending.keys()) if (!byID(id)) pending.delete(id)
+    })
     if (client) window.addEventListener('notebookEdit', () => {
       if (syncSpeed() !== 'stroke' || state.phase !== 'online' || cfg.disconnected ||
           paused() || !cfg.links.some(l => l.path === store.path)) return
@@ -676,9 +743,13 @@ function createSession(slot) {
     if (!slot) window.addEventListener('foldersUpdated', options.refresh)
     for (const l of [...cfg.links]) {
       if (!store.library.pages.includes(l.path)) unlink(cfg, l)
+      else if (l.problem === 'Update exceeds the 16 MB transfer limit.' || l.problem === 'Page too large' || l.problem === tooLarge)
+        delete l.problem // Renegotiate multipart support after upgrading either device.
       else if (l.problem) state.issues.set(l.id, { peer: l, message: l.problem })
     }
     if (cfg.peer) {
+      viaService = cfg.route === 'service'
+      useName = cfg.route === 'name'
       host('lanName').then(value => { name = value }).catch(() => {})
       if (cfg.auto !== false && !cfg.disconnected) reconnect()
       else { cfg.disconnected = true; phase('disconnected') }

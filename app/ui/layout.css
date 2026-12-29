@@ -795,3 +795,9 @@ body.mac #system { display: none; }
 body.mac[data-theme="Default"] { --ui-font: -apple-system, sans-serif; }
 body.mac { -webkit-user-select: none; }
 body.mac input, body.mac textarea { -webkit-user-select: text; }
+
+aside.closing { position: absolute; inset: 0 auto 0 0; z-index: 4; pointer-events: none; }
+@media (max-width: 960px) {
+  #rail { display: none; }
+  #explorer { grid-column: 1 / 3; }
+}

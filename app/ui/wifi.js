@@ -4,21 +4,16 @@ import { changed, fileTask } from './syncFiles.js'
 import { under, sharedScope } from './links.js'
 import { particles, dragSpeed } from './speed.js'
 import { discharge } from './lightning.js'
+import { priorities, labels, symbols, activeScope, scopeName, status, deviceStatus, presence } from './syncStatus.js'
 import { sessions, setup } from './peer.js'
 
 let session = sessions[0]
 const paired = () => sessions.filter(s => s.files.settings()?.peer)
 const settings = () => session.files.settings()
 const byPath = path => session.files.byPath(path)
-const priorities = ['conflict', 'syncing', 'pending', 'done', 'online', 'paused', 'retrying', 'offline', 'disconnected']
 function linked(path) {
   return paired().filter(s => s.files.byPath(path)).sort((a, b) =>
     priorities.indexOf(status(a.files.byPath(path), a)) - priorities.indexOf(status(b.files.byPath(path), b)))
-}
-function deviceStatus(s) {
-  const cfg = s.files.settings()
-  if (s.state.issues.size || cfg.links.some(l => l.problem || l.remoteIssue)) return 'conflict'
-  return status(null, s)
 }
 function switchTo(s) {
   hide()
@@ -27,42 +22,7 @@ function switchTo(s) {
 
 const speedNames = { standard: 'Standard', continuous: 'Continuous', stroke: 'Per stroke' }
 const speedIcons = { standard: 'Clock', continuous: 'Refresh', stroke: 'Zap' }
-const labels = {
-  idle: 'Not paired', pairing: 'Waiting for device', online: 'Connected', offline: 'Offline',
-  retrying: 'Reconnecting…', disconnected: 'Disconnected', syncing: 'Syncing…', done: 'Synced',
-  paused: 'Paused', pending: 'Pending', conflict: 'Needs attention',
-}
-const symbols = {
-  idle: 'Wifi', pairing: 'Qr', online: 'Wifi', offline: 'Offline', retrying: 'Refresh',
-  disconnected: 'Offline', syncing: 'Refresh', done: 'Check', paused: 'Pause',
-  pending: 'Clock', conflict: 'Alert',
-}
 let options, badge, openCard, pairing, renderKey
-function activeScope(link, s = session) {
-  if (!link) return null
-  const cfg = s.files.settings()
-  const local = sharedScope(cfg, link.path)
-  if (local?.kind === 'notebook' || (cfg.incomingNotebook && cfg.returnNew !== false && link.keep))
-    return { kind: 'notebook' }
-  if (link.remoteScope?.kind === 'notebook') return link.remoteScope
-  return local || link.remoteScope || { kind: 'page' }
-}
-function scopeName(scope) {
-  if (!scope) return 'Not shared'
-  if (scope.kind === 'notebook') return 'Entire notebook'
-  if (scope.kind === 'folder') return scope.root ? 'Folder · ' + scope.root : 'Folder'
-  return 'This page'
-}
-function status(l, s = session) {
-  const { state, paused } = s
-  if (l?.problem || l?.remoteIssue) return 'conflict'
-  if (s.files.settings().paused) return 'paused'
-  if (state.phase !== 'online') return state.phase
-  if (paused()) return 'paused'
-  if (!l) return 'online'
-  if (state.busy.has(l.id)) return 'syncing'
-  return l.tag === l.synced ? 'done' : 'pending'
-}
 function paint(node, key, text = '') {
   if (node.dataset.sync === key && node.textContent === text) return
   node.dataset.sync = key
@@ -71,15 +31,36 @@ function paint(node, key, text = '') {
   node.dataset.tip = labels[key]
   node.setAttribute('aria-label', node.id === 'syncStatus' ? 'Sync status · ' + text : labels[key])
 }
+// Rebuild the lookup once per frame, not once per row or per incoming stroke.
+const rows = new Map()
+let paintFrame
 export function markPage(row) {
-  if (!settings()) return
-  const first = linked(row.dataset.note)[0]
-  const l = first?.files.byPath(row.dataset.note)
-  let mark = row.querySelector('.syncMark')
-  if (!l) { mark?.remove(); return }
-  if (!mark) { mark = el('i', 'syncMark'); row.append(mark) }
-  paint(mark, status(l, first))
+  rows.set(row.dataset.note, row)
+  scheduleTree()
 }
+export function resetMarks() { rows.clear() }
+function scheduleTree() {
+  if (paintFrame || document.hidden) return
+  paintFrame = requestAnimationFrame(() => {
+    paintFrame = null
+    if (document.querySelector('aside').hidden || document.body.classList.contains('focus')) return
+    const marks = new Map()
+    for (const s of paired()) for (const link of s.files.settings().links) {
+      const key = status(link, s), current = marks.get(link.path)
+      if (!current || priorities.indexOf(key) < priorities.indexOf(current)) marks.set(link.path, key)
+    }
+    for (const [path, row] of rows) {
+      const key = marks.get(path)
+      if (row.syncKey === key) continue
+      row.syncKey = key
+      let mark = row.querySelector('.syncMark')
+      if (!key) { mark?.remove(); continue }
+      if (!mark) { mark = el('i', 'syncMark'); row.append(mark) }
+      paint(mark, key)
+    }
+  })
+}
+
 function age(time) {
   const minutes = Math.floor((Date.now() - time) / 60000)
   if (minutes < 1) return 'Just now'
@@ -89,7 +70,7 @@ function refresh() {
   const { state } = session
   const cfg = settings()
   const current = byPath(store.path)
-  const key = status(current)
+  const key = status(current, session)
   const devices = paired()
   const pages = linked(store.path)
   const attention = devices.some(s => deviceStatus(s) === 'conflict')
@@ -98,14 +79,14 @@ function refresh() {
   // Connectivity is independent of the current page's sharing scope.
   const online = devices.filter(s => s.state.phase === 'online')
   const overall = attention ? 'conflict' : online.length ? 'online' :
-    devices.map(deviceStatus).sort((a,b) => priorities.indexOf(a) - priorities.indexOf(b))[0] || status(null)
+    devices.map(deviceStatus).sort((a,b) => priorities.indexOf(a) - priorities.indexOf(b))[0] || status(null, session)
   const wifiButton = $('wifi')
   paint(wifiButton, overall)
   wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[overall] +
     (devices.length > 1 ? ' (' + online.length + '/' + devices.length + ')' : '')
   wifiButton.setAttribute('aria-label', wifiButton.dataset.tip)
   badge.hidden = !first && !attention
-  const currentScope = activeScope(current)
+  const currentScope = activeScope(current, session)
   if (!badge.hidden) {
     const scope = first && activeScope(first.files.byPath(store.path), first)
     const suffix = !scope ? '' : pages.length > 1 ? ' · 2 devices' : scope.kind === 'notebook' ?
@@ -117,13 +98,22 @@ function refresh() {
     badge.dataset.tip = devices.filter(s => s.files.byPath(store.path) || deviceStatus(s) === 'conflict')
       .map(s => s.files.settings().name + ' · ' + labels[status(s.files.byPath(store.path), s)]).join(' / ')
   }
-  for (const row of document.querySelectorAll('#tree .page')) markPage(row)
+  scheduleTree()
   const stamp = JSON.stringify([session.slot, devices.map(s => [s.files.settings().name, deviceStatus(s)]),
     state.phase, cfg.name, !!cfg.peer, cfg.disconnected, cfg.paused,
     state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, cfg.incomingNotebook, state.issues.size, !!attention])
   if (openCard?.isConnected) {
     if (stamp !== renderKey) fill(openCard)
     openCard.querySelector('.speedPanel')?.reflect()
+    for (const row of openCard.querySelectorAll('[data-device]')) {
+      const s = sessions[Number(row.dataset.device)]
+      const { key, hint } = presence(s, store.path)
+      if (row.dataset.state === key && row.lastChild.textContent === hint) continue
+      row.dataset.state = key
+      row.lastChild.textContent = hint
+      row.firstChild.replaceWith(icon(symbols[key], 16))
+      row.setAttribute('aria-label', s.files.settings().name + ' · ' + hint)
+    }
     const time = openCard.querySelector('.syncTime')
     if (time) time.textContent = current
       ? (state.phase === 'online' && !session.paused() ? labels[key] : '') +
@@ -181,9 +171,12 @@ function fill(card) {
     card.insertBefore(list, speed)
     for (const s of paired()) {
       const c = s.files.settings()
-      const row = action(list, c.name, symbols[deviceStatus(s)], () => switchTo(s), labels[deviceStatus(s)])
+      const { key, hint } = presence(s, store.path)
+      const row = action(list, c.name, symbols[key], () => { if (s !== session) switchTo(s) }, hint)
+      row.dataset.device = s.slot
+      row.dataset.state = key
       row.setAttribute('aria-pressed', String(s === session))
-      row.setAttribute('aria-label', c.name + ' · ' + labels[deviceStatus(s)])
+      row.setAttribute('aria-label', c.name + ' · ' + hint)
       row.title = c.name
     }
     if (cfg.peer && !otherCfg.peer) action(list, isMac ? (session.client ? 'Add iPad' : 'Add Windows PC') :
@@ -207,7 +200,12 @@ function fill(card) {
       card.append(el('small', '', cfg.returnNew === false ? 'New pages stay on this device.' :
         'New pages and folders sync both ways.'))
     if (state.phase === 'online' && state.remotePaused) card.append(el('small', '', 'Paused on ' + cfg.name))
-    if (state.issues.size) action(card, 'Review changes', 'Alert', review, String(state.issues.size))
+    if (state.issues.size) {
+      const issue = state.issues.get(store.doc?.id)
+      if (issue?.message.includes('large')) card.append(el('small', 'syncCaption',
+        store.title(store.path) + ' · Saved locally. Too large to sync with ' + cfg.name + '.'))
+      action(card, 'Review changes', 'Alert', review, String(state.issues.size))
+    }
     else if (cfg.links.some(l => l.remoteIssue)) card.append(el('small', '', 'Review changes on ' + cfg.name + '.'))
     if (state.phase === 'offline' && state.reason && state.reason.toLowerCase() !== 'offline')
       card.append(el('small', '', state.reason))
@@ -215,20 +213,20 @@ function fill(card) {
       card.append(el('small', '', 'Reconnect on ' + cfg.name + ' to resume.'))
     if (cfg.disconnected) action(card, 'Reconnect', 'Wifi', session.reconnect)
     else if (!cfg.paused && !['online', 'disconnected'].includes(state.phase)) action(card, 'Retry connection', 'Refresh', session.reconnect)
-    card.append(el('small', 'syncCaption', current ? scopeName(activeScope(current)) : 'This page is not shared'),
+    card.append(el('small', 'syncCaption', current ? scopeName(activeScope(current, session)) : 'This page is not shared'),
       el('small', 'syncTime'))
     if (!cfg.disconnected && state.phase !== 'disconnected') {
       if (!session.paused()) {
-        action(card, current ? 'Sharing scope…' : 'Share…', 'FilePlus', () => scope())
+        action(card, current ? 'Manage sharing' : 'Share…', current ? 'FolderOpen' : 'FilePlus', () => scope())
         if (cfg.links.length && state.phase === 'online') action(card, 'Sync now', 'Refresh', () => { session.now(); hide() })
       }
       if (cfg.paused || !state.remotePaused) action(card, cfg.paused ? 'Resume sync' : 'Pause sync',
         cfg.paused ? 'Play' : 'Pause', () => { cfg.paused = !cfg.paused; changed(); session.now() })
     }
-    if (current) action(card, 'Stop syncing this page', 'Unlink', () => stopLink(current))
-    if (cfg.links.length || cfg.rules.length || cfg.incomingNotebook) action(card, 'Manage sharing', 'FolderOpen', manage)
+    if ((!current || session.paused() || state.phase === 'disconnected') &&
+        (cfg.links.length || cfg.rules.length || cfg.incomingNotebook))
+      action(card, 'Manage sharing', 'FolderOpen', manage)
     card.append(el('hr'))
-    if (!cfg.disconnected) action(card, 'Disconnect device', 'Offline', () => session.disconnect())
   }
   action(card, 'Sync settings', 'Settings', preferences)
 }
@@ -348,7 +346,7 @@ export function scope(folder = null, selected = store.path, chosen = false) {
   if (!cfg?.peer) return wifi()
   const { body, submit } = modal('Share with ' + cfg.name)
   const link = folder ? null : byPath(selected)
-  const active = link ? activeScope(link) : folder ? sharedScope(cfg, folder, true) : null
+  const active = link ? activeScope(link, session) : folder ? sharedScope(cfg, folder, true) : null
   const current = active?.kind === 'notebook' ? 'all' :
     active?.kind === 'folder' && dir ? 'folder' : link ? 'page' : null
   let choice, keep = cfg.keep
@@ -392,6 +390,10 @@ export function scope(folder = null, selected = store.path, chosen = false) {
   }
   const structure = toggle(body, 'Keep folder structure', keep, value => { keep = value; select(choice) })
   body.append(description)
+  if (link) {
+    action(body, 'Stop syncing this page', 'Unlink', () => stopLink(link), store.title(selected))
+    action(body, 'All shared pages and folders', 'FolderOpen', manage, String(cfg.links.length))
+  }
   start = submit('Start sync', async () => {
     if (choice === 'page' ? byPath(selected) :
         choice === 'all' ? cfg.rules.some(r => !r.root) : sharedScope(cfg, dir, true))
@@ -460,11 +462,11 @@ function manage() {
   if (cfg.links.length) body.append(el('small', 'caption', 'Linked pages'))
   for (const l of cfg.links) {
     const row = el('div', 'syncRow')
-    action(row, l.path, symbols[status(l)], () => {
+    action(row, l.path, symbols[status(l, session)], () => {
       $('dialog').close()
       options.open(l.path)
-    }, activeScope(l).kind === 'page' || status(l) !== 'done' ? labels[status(l)] :
-      activeScope(l).kind === 'notebook' ? 'Notebook' : 'Folder')
+    }, activeScope(l, session).kind === 'page' || status(l, session) !== 'done' ? labels[status(l, session)] :
+      activeScope(l, session).kind === 'notebook' ? 'Notebook' : 'Folder')
     button(row, 'Stop syncing ' + l.path, 'Unlink', () => stopLink(l))
     body.append(row)
   }
@@ -560,6 +562,10 @@ function preferences() {
   if (paired().length > 1) body.append(el('p', '', 'These settings apply to ' + cfg.name +
     ' only. A shared page can still sync through another device.'))
   else body.append(el('p', '', 'To pair with ' + cfg.name + ' again, forget the pairing on both devices.'))
+  if (!cfg.disconnected) action(body, 'Disconnect device', 'Offline', async () => {
+    await session.disconnect()
+    $('dialog').close()
+  })
   action(body, 'Forget device', 'Unlink', () => {
     const prompt = modal('Forget ' + cfg.name + '?')
     prompt.body.append(el('p', '', 'Stop all sharing and erase the pairing on this device. Both devices keep their local pages.'))
@@ -575,6 +581,7 @@ export function setupWifi(api) {
   $('saveState').after(badge)
   setup(options)
   session = paired()[0] || sessions[0]
+  document.addEventListener('visibilitychange', scheduleTree)
   window.addEventListener('wifiState', refresh)
   refresh()
 }

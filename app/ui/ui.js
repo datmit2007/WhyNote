@@ -170,13 +170,36 @@ pop.onpointerenter = () => clearTimeout(timer)
 pop.onpointerleave = (e) => {
   if (e.pointerType === 'mouse' && !pop.querySelector('.wifiCard') && !pop.contains(document.activeElement)) later()
 }
-document.addEventListener(
-  'pointerdown',
-  (e) => {
-    if (!pop.contains(e.target) && !owner?.contains(e.target)) hide()
-  },
-  true
-)
+// Dismiss before WebKit dispatches to touch navigation or the ink handler.
+// Suppress the whole contact (including a compatibility click), never the next one.
+const dismissed = new Set()
+let dismissClick
+function dismissWifi(e) {
+  const id = e.pointerId
+  if (e.type === 'pointerdown') {
+    dismissClick = null
+    dismissed.delete(id)
+    if (pop.contains(e.target) || owner?.contains(e.target)) return
+    const consume = !pop.hidden && pop.querySelector('.wifiCard') && $('viewport').contains(e.target)
+    hide()
+    if (!consume) return
+    dismissed.add(id)
+  } else if (e.type === 'click') {
+    if (!dismissClick || !e.detail || !$('viewport').contains(e.target)) return
+    dismissClick = null
+  } else {
+    if (!dismissed.has(id)) return
+    if (e.type !== 'pointermove') {
+      dismissed.delete(id)
+      dismissClick = e.type === 'pointerup'
+    }
+  }
+  if (e.cancelable) e.preventDefault()
+  e.stopImmediatePropagation()
+}
+for (const type of ['pointerdown','pointermove','pointerup','pointercancel','click'])
+  window.addEventListener(type, dismissWifi, { capture: true, passive: false })
+window.addEventListener('blur', () => { dismissed.clear(); dismissClick = null })
 // The iPad keyboard resizes the entire web view when a colour field
 // receives focus. Keep the editor and its draft alive through that resize.
 export function fitPalette() {

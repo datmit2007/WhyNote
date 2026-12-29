@@ -16,7 +16,6 @@ export const prefs = {
   marker: 20,
   font: 28,
   showGuide: false,
-  smoothing: 'strong',
   holdShape: true,
   eraser: 'stroke',
   eraseWidth: 20,

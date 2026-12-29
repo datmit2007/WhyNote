@@ -69,13 +69,15 @@ function createFiles(slot) {
     cfg.folderMoves ||= []
     cfg.receipts ||= []
     cfg.peerFolders ||= []
+    cfg.hiddenFolders ||= []
     cfg.future ||= []
     // Only local creations are eligible for the return direction. Never
     // enumerate existing private pages, incoming copies or recovery files.
     cfg.incomingNotebook ??= cfg.links.some(l => l.keep && l.remoteScope?.kind === 'notebook')
     window.addEventListener('notebookCreated', ({ detail }) => {
-      if (!cfg.peer) return
+      if (detail.folder) cfg.hiddenFolders = cfg.hiddenFolders.filter(f => f !== detail.path)
       if (!detail.folder) cfg.exclude = cfg.exclude.filter(path => path !== detail.path)
+      if (!cfg.peer) return
       if (cfg.incomingNotebook && cfg.returnNew !== false && !cfg.rules.some(r => !r.root))
         cfg.future.push({ ...detail })
       changed()
@@ -108,16 +110,22 @@ function createFiles(slot) {
         if (entry.folder && folder && entry.path === from) entry.path = to
         else entry.path = mapped(entry.path, from, to, folder)
       }
+      if (folder) cfg.hiddenFolders = cfg.hiddenFolders.map(f => mapped(f, from, to, true))
       moveLinks(cfg, from, to, folder)
       changed()
     })
-    window.addEventListener('notebookTrash', ({ detail }) => {
-      if (!slot) for (const [key, path] of Object.entries(primary.known))
-        if (path === detail) delete primary.known[key]
-      cfg.future = cfg.future.filter(entry => entry.path !== detail)
-      const l = byPath(detail)
-      if (l) unlink(settings(), l)
-      settings().rules = settings().rules.filter(r => r.root !== detail)
+    window.addEventListener('notebookTrash', ({ detail: { path, folder } }) => {
+      cfg.future = cfg.future.filter(e => e.path !== path || !!e.folder !== folder)
+      if (folder) {
+        cfg.rules = cfg.rules.filter(r => r.root !== path)
+        if (cfg.peer && (cfg.incomingNotebook || cfg.peerFolders.includes(path)) && !cfg.hiddenFolders.includes(path))
+          cfg.hiddenFolders.push(path)
+      } else {
+        if (!slot) for (const [key, known] of Object.entries(primary.known))
+          if (known === path) delete primary.known[key]
+        const l = byPath(path)
+        if (l) unlink(cfg, l)
+      }
       changed()
     })
   }

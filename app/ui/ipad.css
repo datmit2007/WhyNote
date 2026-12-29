@@ -62,7 +62,6 @@ body[data-theme='Default'] { --ui-font: -apple-system, sans-serif; }
 }
 
 aside { z-index: 4; }
-aside.closing { position: absolute; inset: 0 auto 0 0; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   #popup:not([hidden]), dialog[open] { animation: reveal 130ms ease-out; }
   #toolbar button { transition: background-color 110ms ease, color 110ms ease; }

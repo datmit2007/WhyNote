@@ -223,8 +223,7 @@ dialog header {
   display: none;
 }
 #buttons button,
-.choice button,
-.panelButton {
+.choice button {
   padding: 6px 13px;
   border: 1px solid var(--line);
   background: var(--sel);
@@ -594,13 +593,10 @@ article:has(.themes) .choice {
 }
 
 /* Device connection and per-page sync are independent. */
-.wifiCard { width: min(298px, calc(100vw - 28px)); padding: 3px; }
-.syncHeading, .syncDetails, .syncRow { display: flex; align-items: center; gap: 10px; }
+.wifiCard { width: min(322px, calc(100vw - 28px)); padding: 3px; }
+.syncHeading, .syncRow { display: flex; align-items: center; gap: 10px; }
 .syncHeading { padding: 0 0 4px 10px; font-size: 14px; }
 .syncHeading i { flex: 1; }
-.syncDetails { background: var(--sel); border-radius: 8px; padding: 12px; margin: 0 0 5px; }
-.syncDetails div { min-width: 0; overflow-wrap: anywhere; }
-#popup .syncDetails small { margin: 2px 0 0; }
 #popup .syncCaption { color: var(--fg); overflow-wrap: anywhere; }
 #popup .syncTime { margin-bottom: 9px; }
 .syncAction { display: flex; width: 100%; padding: 9px 10px; gap: 10px; justify-content: flex-start; }
@@ -620,7 +616,7 @@ article:has(.themes) .choice {
   background: #4aa77b; right: 4px; bottom: 5px; box-shadow: 0 0 0 1.5px var(--bg);
 }
 #wifi[data-sync=done] svg, .row [data-sync=done] svg { color: color-mix(in srgb, #4aa77b 74%, var(--fg)); }
-#wifi[data-sync=conflict], #status [data-sync=conflict], .row [data-sync=conflict] svg { color: var(--danger); }
+#wifi[data-sync=conflict], #status [data-sync=conflict] svg, .row [data-sync=conflict] svg { color: var(--danger); }
 #wifi[data-sync=pending], .row [data-sync=pending] svg { color: color-mix(in srgb, #d3a044 78%, var(--fg)); }
 #status #syncStatus { gap: 5px; padding-inline: 3px; }
 @media (prefers-reduced-motion: no-preference) {
@@ -699,8 +695,8 @@ article:has(.themes) .choice {
   box-shadow: 0 0 0 2px var(--surface), 0 0 14px color-mix(in srgb,var(--bolt) 60%, transparent);
 }
 .syncSpeed button { width: calc(100% / 3); padding: 4px 0; font-size: 12px; gap: 4px; color: var(--muted); }
-.syncSpeed button[aria-pressed=true], #popup .syncSpeed button[aria-pressed=true] svg,
-.speedPanel[data-mode=stroke] .speedTitle span { color: var(--bolt); }
+.syncSpeed button[aria-pressed=true], .speedPanel[data-mode=stroke] .speedTitle span { color: var(--fg); }
+#popup .syncSpeed button[aria-pressed=true] svg { color: var(--bolt); }
 #popup .speedPanel .speedHint, .speedPanel .speedHint {
   display: block; font-size: 12px; line-height: 1.4; margin: 4px 8px; color: var(--muted);
 }
@@ -715,4 +711,31 @@ article:has(.themes) .choice {
 @media (pointer: coarse) {
   .speedRail { height: 44px; }
   .syncSpeed button { min-height: 36px; }
+}
+
+#popup:has(.wifiCard) { max-height: min(85vh, calc(100vh - 95px)); }
+#popup .syncDevices [data-device] {
+  display: grid; grid-template-columns: 18px 1fr; gap: 2px 9px;
+  align-items: center; padding: 7px 10px;
+}
+.syncDevices [data-device] svg { grid-row: 1 / 3; }
+#popup .syncDevices [data-device] small { max-width: 100%; color: var(--muted); }
+.syncDevices [data-device] span { color: var(--fg); }
+@media (max-width: 620px) {
+  dialog.wide { width: calc(100vw - 16px); }
+  .wide #dialogBody { flex-direction: column; height: min(640px, 73vh); min-height: 0; }
+  #categories { width: 100%; display: flex; gap: 3px; padding: 6px; overflow-x: auto;
+    border-right: none; border-bottom: 1px solid var(--line); flex: none; }
+  #categories .caption { display: none; }
+  #categories button { width: auto; flex: 1 0 auto; padding: 6px 4px; gap: 4px;
+    flex-direction: column; font-size: 12px; }
+  #dialogBody article { padding: 11px; min-height: 0; }
+  .choice:has(.segments), .themeChoice { flex-direction: column; align-items: stretch; gap: 7px; }
+  .choice .segments { align-self: stretch; }
+  .choice .segments button { flex: 1; padding-inline: 6px; }
+  .choice > span { min-width: 0; overflow-wrap: break-word; }
+  .choice > input { min-width: 0; }
+  #pdfView { width: 100%; height: 36%; flex: none; gap: 4px; padding: 8px; }
+  #buttons { flex-wrap: wrap; padding: 9px; gap: 6px; }
+  #buttons button { min-width: 0; padding: 8px 10px; }
 }

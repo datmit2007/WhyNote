@@ -16,7 +16,7 @@ import {
   isIPad,
   isMac,
 } from './ui.js'
-import { prefs, doc, remember, dirty, library } from './store.js'
+import { prefs, doc, remember, library } from './store.js'
 import {
   choose,
   setRuling,
@@ -29,7 +29,7 @@ import {
   canRedo,
 } from './drawing.js'
 import { exportDialog } from './pdf.js'
-import { updatePanel } from './updates.js'
+import { updatePanel, versionLabel } from './updates.js'
 const themes = ['Default', 'Typewriter', 'Crimson', 'Lavender']
 export function appearance() {
   document.body.dataset.theme = prefs.theme
@@ -68,12 +68,7 @@ function themePicker(area) {
 }
 const patterns = { lines: 'Ruled', grid: 'Grid', dots: 'Dots', blank: 'Plain' }
 
-const changePaper = (k, value) => {
-  if (k === 'pattern' || k === 'gap' || k === 'realign') return setRuling(k, value)
-  doc.paper[k] = value
-  paperStyle()
-  dirty()
-}
+const changePaper = setRuling
 export function settings(start = 'Appearance') {
   const { body } = modal('Settings', true),
     sections = el('div'),
@@ -149,8 +144,7 @@ export function settings(start = 'Appearance') {
         choice(area, 'Follow theme', 'Match the canvas and ruling to the interface.'),
         current.followTheme,
         (on) => {
-          if (!on && doc.paper.followTheme === undefined) Object.assign(doc.paper, current)
-          changePaper('followTheme', on)
+          changePaper('followTheme', on, !on && doc.paper.followTheme === undefined ? current : undefined)
           tab(key)
         }
       )
@@ -161,8 +155,7 @@ export function settings(start = 'Appearance') {
       ]) {
         const row = choice(area, name)
         paperColor(row, name, current[k], (c) => {
-          if (current.followTheme) Object.assign(doc.paper, current, { followTheme: false })
-          changePaper(k, c)
+          changePaper(k, c, current.followTheme ? { ...current, followTheme: false } : undefined)
           tab(key)
         })
       }
@@ -171,6 +164,9 @@ export function settings(start = 'Appearance') {
       updatePanel(area)
     } else if (key === 'Library') {
       const notes = choice(area, 'Notes', library.notes)
+      const deleted = isIPad || isMac
+      button(choice(area, deleted ? 'Recently Deleted' : 'Recycle Bin'), 'Open', null, () =>
+        deleted ? window.dispatchEvent(new Event('deletedPages')) : host('recycle'))
       const exports = choice(area, 'PDF exports', library.exports)
       if (!isIPad) {
         button(notes, 'Open folder', null, () => host('notes'))
@@ -178,7 +174,7 @@ export function settings(start = 'Appearance') {
       }
       choice(
         area,
-        isIPad ? 'WhyNote 1.3 · iPad' : isMac ? 'WhyNote 1.3 · Mac' : 'WhyNote 1.3 · Windows',
+        versionLabel(),
         'Stored locally. Each .wnote includes the ink and images for one page.'
       )
     } else {
@@ -272,6 +268,7 @@ function weights(p, type) {
 }
 export function focus() {
   const flag = document.body.classList.toggle('focus')
+  window.dispatchEvent(new Event('wifiState'))
   $('focus').classList.toggle('sel', flag)
   const label = flag ? 'Exit focus mode · Esc' : 'Focus mode · F11'
   $('focus').dataset.tip = label

@@ -32,9 +32,10 @@ import {
 import { tools, settings, focus, appearance } from './tools.js'
 import { exportDialog, exportPage } from './pdf.js'
 import { example } from './sample.js'
-import { wifi, setupWifi, markPage, scope, pageSync } from './wifi.js'
-import { mapped, uniquePath } from './links.js'
-import { settled, devices } from './syncFiles.js'
+import { renderTree, bindPress } from './tree.js'
+import { wifi, setupWifi, pageSync } from './wifi.js'
+import { mapped, uniquePath, sharedScope } from './links.js'
+import { settled, devices, fileTask, changed as syncChanged } from './syncFiles.js'
 import { copySelection, pasteSelection } from './clipboard.js'
 
 let starred = false,
@@ -49,14 +50,14 @@ window.addEventListener('notebookMove', ({ detail: { from, to, folder } }) => {
     for (const [i, id] of stack.entries()) stack[i] = mapped(id, from, to, folder)
   if (folder && nextFolder) nextFolder = nextFolder === from ? to : mapped(nextFolder, from, to, true)
 })
-const sort = (a, b) => a.localeCompare(b, 'en', { numeric: true }) * (reverse ? -1 : 1)
 const exists = (id) => library.pages.includes(id)
 let sideMotion, pageMotion
 function side(on) {
   const panel = document.querySelector('aside')
-  const animate = isIPad && on !== sideVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const animate = on !== sideVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
   sideVisible = on
   $('reopen').hidden = on
+  if (on) window.dispatchEvent(new Event('wifiState'))
   sideMotion?.cancel()
   pageMotion?.cancel()
   panel.classList.remove('closing')
@@ -67,7 +68,7 @@ function side(on) {
   panel.hidden = false
   panel.classList.toggle('closing', !on)
   const width = panel.offsetWidth
-  const timing = { duration: 185, easing: 'cubic-bezier(.22,.75,.25,1)' }
+  const timing = { duration: isIPad ? 185 : 160, easing: 'cubic-bezier(.22,.75,.25,1)' }
   const slide = (node, from, to) => node.animate([
     { transform: 'translateX(' + from + 'px)' },
     { transform: 'translateX(' + to + 'px)' },
@@ -89,137 +90,7 @@ function reveal(id) {
 }
 let nextFolder
 function tree(draft) {
-  const root = $('tree'),
-    query = $('search').value.trim().toLowerCase(),
-    flat = starred || query
-  root.replaceChildren()
-  $('files').classList.toggle('sel', !flat)
-  $('stars').classList.toggle('sel', starred)
-  function branch(node, dir) {
-    if (draft?.dir === dir) node.append(draft.row)
-    if (!flat)
-      for (const f of library.folders.filter((p) => parent(p) === dir).sort(sort)) {
-        const row = el('div', 'row'),
-          open = !prefs.folded.includes(f)
-        row.append(icon(open ? 'ChevronDown' : 'ChevronRight', 15), el('span', '', title(f)))
-        node.append(row)
-        row.dataset.tip = f
-        row.onclick = () => {
-          prefs.folded = open ? [...prefs.folded, f] : prefs.folded.filter((k) => k !== f)
-          tree()
-          remember()
-        }
-        row.oncontextmenu = (e) =>
-          menu(
-            row,
-            [
-              ['New page', () => newPage(f), 'FilePlus'],
-              ['New subfolder', () => newFolder(f), 'FolderPlus'],
-              ...(devices().some(cfg => cfg.peer) ? [['Share this folder…', () => scope(f), 'Wifi']] : []),
-              ['Rename', () => rename(f, true, row.querySelector('span')), 'SquarePen'],
-              ...(![...library.folders, ...library.pages].some((p) => p.startsWith(f + '/'))
-                ? [['Delete empty folder', () => remove(f, true), 'Trash2']]
-                : []),
-            ],
-            e
-          )
-        bindPress(row)
-        if (isIPad) {
-          const more = button(row, 'Folder options', 'EllipsisVertical', (e) => {
-            e.stopPropagation()
-            row.oncontextmenu({ x: more.getBoundingClientRect().left, y: more.getBoundingClientRect().bottom })
-          })
-          more.className = 'folderMenu'
-        }
-        if (open) {
-          let nest = el('div', 'nested')
-          node.append(nest)
-          branch(nest, f)
-        }
-      }
-    for (const id of library.pages
-      .filter(
-        (id) =>
-          (flat || parent(id) === dir) &&
-          (!starred || prefs.stars.includes(id)) &&
-          id.toLowerCase().includes(query)
-      )
-      .sort(sort)) {
-      const row = el('div', 'row page' + (id === path ? ' sel' : ''))
-      row.append(el('span', '', flat ? id : title(id)))
-      row.dataset.tip = id
-      row.dataset.note = id
-      markPage(row)
-      row.onclick = () => go(id)
-      if (prefs.stars.includes(id)) row.append(icon('Bookmark', 13))
-      row.oncontextmenu = (e) => pageMenu(row, id, e)
-      bindPress(row)
-      node.append(row)
-    }
-  }
-  branch(root, '')
-  if (!root.children.length)
-    root.append(el('small', 'caption', flat ? 'No matching pages.' : 'Choose + to create a page.'))
-}
-// Keep native scrolling. Only a stationary primary press opens the menu.
-// A hold must consume the following click, including a WebKit synthetic tap.
-let cancelPress
-document.addEventListener('pointerdown', () => cancelPress?.(), true)
-window.addEventListener('blur', () => cancelPress?.())
-window.addEventListener('scroll', () => cancelPress?.(), true)
-function bindPress(row) {
-  const activate = row.onclick, show = row.oncontextmenu
-  let press, suppress = false
-  const cancel = () => {
-    if (!press) return
-    clearTimeout(press.timer)
-    press = null
-    suppress = true
-    cancelPress = null
-  }
-  row.onpointerdown = e => {
-    if (e.target.closest('input,button') || e.button !== 0 || !e.isPrimary) return
-    suppress = false
-    const x = e.clientX, y = e.clientY
-    press = { x, y, id: e.pointerId }
-    cancelPress = cancel
-    if (e.isTrusted && !row.hasPointerCapture(e.pointerId))
-      row.setPointerCapture(e.pointerId)
-    press.timer = setTimeout(() => {
-      cancel()
-      if (!row.isConnected || document.hidden || $('inlineName')) return
-      const rect = row.getBoundingClientRect()
-      show(row.classList.contains('tab')
-        ? { x: rect.left, y: rect.bottom + 4 }
-        : { x: rect.right + 5, y: rect.top })
-    }, 500)
-  }
-  row.onpointermove = e => {
-    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 9)
-      cancel()
-  }
-  row.onlostpointercapture = row.onpointercancel = e => {
-    if (press?.id === e.pointerId) cancel()
-  }
-  row.onpointerup = e => {
-    if (press?.id !== e.pointerId) return
-    cancel()
-    if (e.pointerType === 'touch') {
-      e.preventDefault()
-      if (row.isConnected) activate()
-    } else suppress = false
-  }
-  row.onclick = () => {
-    if (!row.isConnected || suppress) return
-    activate()
-  }
-  row.oncontextmenu = e => {
-    if (e.target?.closest('input')) return
-    e.preventDefault?.()
-    if (suppress && e.pointerType === 'touch') return
-    cancel()
-    show(e)
-  }
+  renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, tree }, draft)
 }
 function renderNav() {
   tree()
@@ -344,12 +215,46 @@ async function createEntry(id, folder) {
   }
 }
 
-async function move(id, to, folder = false) {
+// Prompt before any change of path is visible to the sync loop.
+function movePage(id, to) {
+  const affected = devices().filter(cfg => {
+    const link = cfg.links.find(l => l.path === id)
+    const scope = sharedScope(cfg, id) || link?.remoteScope
+    return cfg.peer && scope?.kind === 'folder' && !sharedScope(cfg, to) &&
+      !(scope.root && to.startsWith(scope.root + '/'))
+  })
+  if (!affected.length) return move(id, to)
+  const recipients = devices().filter(c => affected.includes(c) || c.links.some(l => l.path === id) ||
+    c.future.some(e => !e.folder && e.path === id) || sharedScope(c, to))
+  const { body, submit } = modal('Move outside the shared folder?')
+  body.append(el('p', '', '“' + title(id) + '” is shared with ' + recipients.map(c => c.name).join(', ') +
+    '. Stop syncing with all devices to keep future edits here. Other devices keep their copies.'))
+  let localOnly = false
+  const keep = submit('Keep syncing', async () => {
+    stop.disabled = true
+    try { await move(id, to, false, localOnly) }
+    finally { stop.disabled = localOnly = false }
+  })
+  const stop = button(keep.parentElement, 'Stop syncing', null, () => {
+    localOnly = true
+    keep.click()
+  })
+  keep.before(stop)
+}
+async function move(id, to, folder = false, stop = false) {
   await settled()
   if (to === id) return
   await flush()
-  await host('move', { path: id, to, folder })
-  relocate(id, to, folder)
+  const apply = async () => {
+    await host('move', { path: id, to, folder })
+    if (stop) {
+      window.dispatchEvent(new CustomEvent('stopPage', { detail: { path: id, to } }))
+    }
+    relocate(id, to, folder)
+  }
+  if (folder || $('inlineName')) await apply()
+  else await fileTask(apply)
+  if (stop) await syncPrefs()
   await scan()
   reveal(to)
   renderNav()
@@ -405,7 +310,6 @@ function rename(id = path, folder = false, label = $('crumb').querySelector('b')
   input.onkeydown = (e) => {
     e.stopPropagation()
     if (e.isComposing || input.readOnly) return
-    if (e.isComposing) return
     if (e.key === 'Escape' || e.key === 'Enter') {
       e.preventDefault()
       if (e.key === 'Escape') close()
@@ -422,6 +326,39 @@ function star(id) {
   renderNav()
   remember()
 }
+async function restorePage(record) {
+  try {
+    await settled()
+    const id = uniqueRecovery(record.path)
+    await fileTask(async () => {
+      await host('restorePage', { key: record.key, path: id })
+      for (const cfg of devices()) if (!cfg.exclude.includes(id)) cfg.exclude.push(id)
+      syncChanged()
+      await syncPrefs()
+      await scan()
+    })
+    $('dialog').close()
+    reveal(id)
+    await go(id)
+    toast('Restored locally · ' + id)
+  } catch (e) { toast(e.message) }
+}
+function uniqueRecovery(id) {
+  return exists(id) ? uniquePath(id, library.pages) : id
+}
+window.addEventListener('deletedPages', async () => {
+  const { body } = modal('Recently Deleted')
+  const records = await host('deletedPages')
+  body.append(el('p', '', records.length ? 'Restore a local copy. Existing pages stay in place.' : 'No deleted pages.'))
+  for (const item of records) {
+    const row = el('div', 'choice')
+    const caption = el('span', '', item.path)
+    caption.append(el('small', '', new Date(item.date).toLocaleString()))
+    row.append(caption)
+    button(row, 'Restore', null, () => restorePage(item))
+    body.append(row)
+  }
+})
 function remove(id, folder = false) {
   const { body, submit } = modal(folder ? 'Delete empty folder' : 'Delete page')
   body.append(
@@ -433,20 +370,25 @@ function remove(id, folder = false) {
   )
   if (!folder && devices().some(cfg => cfg.links.some(l => l.path === id)))
     body.append(el('p', '', 'Sync will stop for this page. Other devices keep their copies.'))
+  if (folder && devices().some(cfg => cfg.peer && (cfg.incomingNotebook || cfg.peerFolders.includes(id) || sharedScope(cfg, id, true))))
+    body.append(el('p', '', 'Remove here only. It will reappear if a shared page needs it.'))
   submit(
     'Delete',
     async () => {
       await flush()
       await settled()
-      await host('trash', { path: id, folder })
-      window.dispatchEvent(new CustomEvent('notebookTrash', { detail: id }))
-      if (folder) {
+      const key = await fileTask(async () => {
+        const deleted = await host('trash', { path: id, folder })
+        window.dispatchEvent(new CustomEvent('notebookTrash', { detail: { path: id, folder } }))
         await scan()
+        return deleted
+      })
+      if (folder) {
+        await syncPrefs()
         tree()
         return
       }
       if (id === path) unload()
-      await scan()
       for (const k of ['tabs', 'stars']) prefs[k] = prefs[k].filter(exists)
       delete prefs.positions[id]
       delete prefs.horizontal[id]
@@ -454,6 +396,9 @@ function remove(id, folder = false) {
         for (let i = stack.length - 1; i >= 0; i--) if (!exists(stack[i])) stack.splice(i, 1)
       if (!library.pages.length) await create('New page')
       await go(path || prefs.tabs.at(-1) || library.pages[0])
+      await syncPrefs()
+      if (isIPad || isMac) toast('Page deleted', 'Undo', () => restorePage({ key, path: id }))
+      else toast('Page moved to Recycle Bin', 'Open', () => host('recycle'))
     },
     true
   )
@@ -480,7 +425,7 @@ function pageMenu(b, id, pos) {
             b,
             ['', ...library.folders].map((f) => [
               f || 'WhyNote',
-              () => move(id, join(f, title(id))),
+              () => movePage(id, join(f, title(id))),
               'Folder',
               f === parent(id),
             ]),
@@ -503,6 +448,10 @@ function pageMenu(b, id, pos) {
         if (id === path) { finish(); await flush() }
         await host('sharePage', { path: id })
       }, 'FileDown']] : []),
+      ...(id === path && innerWidth <= 960 ? [
+        ['Insert image', () => $('addImage').click(), 'ImagePlus'],
+        ['Paper settings…', () => settings('Paper'), 'NotebookPen'],
+      ] : []),
       ['Export PDF', () => exportPage(id), 'FileDown'],
       ...(b.classList.contains('tab') && prefs.tabs.length > 1
         ? [['Close tab', () => closeTab(id), 'X']] : []),
@@ -536,7 +485,6 @@ function browse() {
     tree()
   })
   add('railTop', 'import', 'Import .wnote', 'FileInput', () => $('openPage').click())
-  add('rail', 'railNew', 'New page', 'FilePenLine', () => newPage())
   add('rail', 'railImg', 'Insert image', 'ImagePlus', () => $('addImage').click())
   add('rail', 'railPaper', 'Paper', 'NotebookPen', () => settings('Paper'))
   add('rail', 'railPdf', 'Export PDF', 'FileDown', exportDialog)
@@ -744,7 +692,8 @@ window.addEventListener('flush', async () => {
 async function start() {
   const saved = await scan()
   if (saved) Object.assign(prefs, saved)
-  prefs.smoothing = 'strong'
+  delete prefs.smoothing
+  delete prefs.checkUpdates
   // Convert saved percentages once while retaining the physical document scale.
   if (saved && !saved.mode) {
     if (saved.zoom && saved.zoom !== 'fit')
@@ -793,7 +742,7 @@ async function start() {
   await host('ready')
   if (!isIPad) {
     const { autoCheck } = await import('./updates.js')
-    autoCheck(() => settings('Updates'))
+    autoCheck(() => !busy() && !switching && !pendingRename && !creating && !$('inlineName') && !$('inlineText'))
   }
   setupWifi({
     open: go, refresh: renderNav,
