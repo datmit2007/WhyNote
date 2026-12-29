@@ -643,18 +643,6 @@ article:has(.themes) .choice {
 @media (pointer: coarse) {
   .selectionBar button { min-height: 40px; padding-inline: 13px; font-size: 14px; }
 }
-.syncSpeed { margin: 7px 0 0; }
-.syncSpeed button { flex: 1; gap: 6px; min-height: 34px; padding-inline: 4px; }
-.syncSpeed button svg { flex: none; }
-#popup .syncAction small:has(svg) { display: inline-flex; align-items: center; gap: 5px; }
-@media (pointer: coarse) {
-  .syncSpeed button { min-height: 42px; }
-}
-@media (max-width: 400px) {
-  .syncSpeed button { flex-direction: column; gap: 3px; }
-}
-#dialogBody .speedHint { font-size: 12px; margin: 6px 4px 15px; color: var(--muted); }
-
 .syncTime:empty { display: none; }
 #syncStatus { max-width: min(300px, 40vw); }
 #syncStatus span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -662,3 +650,80 @@ article:has(.themes) .choice {
 .syncDevices .syncAction[aria-pressed=true] { background: var(--sel); }
 .syncDevices .syncAction[aria-pressed=true] svg { color: var(--accent); }
 .syncDevices .syncAction span { white-space: nowrap; }
+
+.speedPanel { --bolt: var(--accent); margin: 6px 0 8px; }
+[data-theme=Default] .speedPanel { --bolt: #74c4ff; }
+[data-theme=Crimson] .speedPanel { --bolt: #ff656e; }
+[data-theme=Typewriter] .speedPanel { --bolt: #ffd462; }
+[data-mode=light] .speedPanel { --bolt: var(--accent); }
+[data-theme=Default][data-mode=light] .speedPanel { --bolt: #126dc6; }
+.speedTitle, .syncSpeed { display: flex; align-items: center; }
+.speedTitle { padding: 2px 8px 0; justify-content: space-between; font-size: 12px; }
+.speedTitle span { color: var(--muted); }
+.speedRail { height: 36px; margin: 0 calc(100% / 6); position: relative; }
+.speedRail input {
+  position: absolute; inset: 0 -12px; width: calc(100% + 24px); height: 100%; margin: 0;
+  cursor: pointer; appearance: none; opacity: 0; padding: 0; touch-action: pan-y;
+}
+.speedRail input::-webkit-slider-thumb { appearance: none; width: 24px; height: 36px; }
+.speedLine, .speedLine::before {
+  position: absolute; background: var(--border); height: 4px; border-radius: 4px;
+}
+.speedLine { left: 0; right: 0; top: calc(50% - 2px); }
+.speedLine::before { content: ''; width: var(--speed); background: var(--bolt); }
+.speedLine::after {
+  content: ''; position: absolute; top: -2px; left: calc(50% - 4px);
+  width: 8px; height: 8px; border-radius: 50%; background: var(--muted);
+}
+.speedKnob {
+  position: absolute; left: var(--speed); top: 50%; transform: translate(-50%, -50%);
+  height: 16px; width: 16px; border-radius: 50%; background: var(--fg);
+  box-shadow: 0 0 0 2px var(--surface), 0 2px 6px var(--shadow);
+}
+.speedRail:has(:focus-visible) .speedKnob { outline: 1px solid var(--bolt); outline-offset: 4px; }
+.speedRail > svg {
+  position: absolute; inset: calc(50% - 14px) 0 auto; width: 100%; height: 28px;
+  display: none; pointer-events: none; fill: none; stroke: var(--bolt);
+  stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.45;
+}
+.speedPanel[data-mode=stroke] .speedKnob {
+  background: var(--bolt);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 14px color-mix(in srgb,var(--bolt) 60%, transparent);
+}
+.syncSpeed button { width: calc(100% / 3); padding: 4px 0; font-size: 12px; gap: 4px; color: var(--muted); }
+.syncSpeed button[aria-pressed=true], #popup .syncSpeed button[aria-pressed=true] svg,
+.speedPanel[data-mode=stroke] .speedTitle span { color: var(--bolt); }
+#popup .speedPanel .speedHint, .speedPanel .speedHint {
+  display: block; font-size: 12px; line-height: 1.4; margin: 4px 8px; color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .speedLine::before { transition: width 185ms cubic-bezier(.2,.8,.28,1); }
+  .speedKnob { transition: left 185ms cubic-bezier(.2,.8,.28,1), background 180ms, box-shadow 220ms; }
+  .speedPanel.charged .speedRail > svg {
+    display: block; filter: drop-shadow(0 0 2px var(--bolt));
+  }
+  .speedPanel.charged .speedRail path {
+    stroke-dasharray: 100; stroke-dashoffset: 100;
+    animation: charge 1100ms 55ms ease-out both;
+  }
+  .speedPanel.charged .speedRail path:nth-child(2) { animation-delay: 145ms; stroke-width: 1.2; }
+  .speedPanel.charged .speedRail path:nth-child(3) {
+    animation-delay: 210ms; stroke: color-mix(in srgb, var(--bolt), white 70%); stroke-width: 1.6;
+  }
+  .speedPanel.charged .speedKnob { animation: ignite 460ms 380ms ease-out; }
+}
+@keyframes charge {
+  0% { opacity: 0; stroke-dashoffset: 100; }
+  10% { opacity: 1; }
+  34% { opacity: 1; stroke-dashoffset: 0; }
+  45% { opacity: .52; }
+  55% { opacity: .95; stroke-dashoffset: 0; }
+  100% { opacity: 0; stroke-dashoffset: -100; }
+}
+@keyframes ignite {
+  25% { box-shadow: 0 0 0 2px var(--surface), 0 0 16px 2px var(--bolt); }
+}
+@media (pointer: coarse) {
+  .speedRail { height: 44px; }
+  .syncSpeed button { min-height: 36px; }
+}

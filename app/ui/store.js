@@ -141,11 +141,12 @@ function content(page, files, known) {
     if (o.type === 'img') used[o.file] = known?.has(o.file) ? null : files[o.file]
   return { doc: page, assets: used }
 }
-export async function create(id, data = { doc: blank(), assets: {} }) {
+export async function create(id, data = { doc: blank(), assets: {} }, local = true) {
   for (const item of data.doc.items) item.id ||= crypto.randomUUID()
   validate(data)
   await host('new', { path: id, ...content(data.doc, data.assets) })
   library.pages.push(id)
+  if (local) window.dispatchEvent(new CustomEvent('notebookCreated', { detail: { path: id, id: data.doc.id } }))
 }
 export async function load(id) {
   if (id === path && doc) return

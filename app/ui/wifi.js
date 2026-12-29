@@ -1,4 +1,4 @@
-import { $, el, modal, toast, isIPad, isMac, host, button, icon, popup, hide, segments } from './ui.js'
+import { $, el, modal, toast, isIPad, isMac, host, button, icon, popup, hide } from './ui.js'
 import * as store from './store.js'
 import { changed, fileTask } from './syncFiles.js'
 import { under, sharedScope } from './links.js'
@@ -38,8 +38,10 @@ const symbols = {
 let options, badge, openCard, pairing, renderKey
 function activeScope(link, s = session) {
   if (!link) return null
-  const local = sharedScope(s.files.settings(), link.path)
-  if (local?.kind === 'notebook') return local
+  const cfg = s.files.settings()
+  const local = sharedScope(cfg, link.path)
+  if (local?.kind === 'notebook' || (cfg.incomingNotebook && cfg.returnNew !== false && link.keep))
+    return { kind: 'notebook' }
   if (link.remoteScope?.kind === 'notebook') return link.remoteScope
   return local || link.remoteScope || { kind: 'page' }
 }
@@ -116,9 +118,10 @@ function refresh() {
   for (const row of document.querySelectorAll('#tree .page')) markPage(row)
   const stamp = JSON.stringify([session.slot, devices.map(s => [s.files.settings().name, deviceStatus(s)]),
     state.phase, cfg.name, !!cfg.peer, cfg.disconnected, cfg.paused,
-    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, session.syncSpeed(), state.issues.size, !!attention])
+    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, cfg.incomingNotebook, state.issues.size, !!attention])
   if (openCard?.isConnected) {
     if (stamp !== renderKey) fill(openCard)
+    openCard.querySelector('.speedPanel')?.reflect()
     const time = openCard.querySelector('.syncTime')
     if (time) time.textContent = current
       ? (state.phase === 'online' && !session.paused() ? labels[key] : '') +
@@ -193,6 +196,11 @@ function fill(card) {
     if (isMac && !otherCfg.peer) action(card, windows ? 'Pair with iPad' : 'Pair with Windows',
       windows ? 'Tablet' : 'Monitor', () => switchTo(other))
   } else {
+    speedControl(card)
+    card.append(el('hr'))
+    if (cfg.incomingNotebook && !cfg.rules.some(r => !r.root))
+      card.append(el('small', '', cfg.returnNew === false ? 'New pages stay on this device.' :
+        'New pages and folders sync both ways.'))
     if (state.phase === 'online' && state.remotePaused) card.append(el('small', '', 'Paused on ' + cfg.name))
     if (state.issues.size) action(card, 'Review changes', 'Alert', review, String(state.issues.size))
     else if (cfg.links.some(l => l.remoteIssue)) card.append(el('small', '', 'Review changes on ' + cfg.name + '.'))
@@ -213,13 +221,11 @@ function fill(card) {
         cfg.paused ? 'Play' : 'Pause', () => { cfg.paused = !cfg.paused; changed(); session.now() })
     }
     if (current) action(card, 'Stop syncing this page', 'Unlink', () => stopLink(current))
-    if (cfg.links.length || cfg.rules.length) action(card, 'Manage sharing', 'FolderOpen', manage)
+    if (cfg.links.length || cfg.rules.length || cfg.incomingNotebook) action(card, 'Manage sharing', 'FolderOpen', manage)
     card.append(el('hr'))
     if (!cfg.disconnected) action(card, 'Disconnect device', 'Offline', () => session.disconnect())
   }
-  const mode = session.syncSpeed()
-  const settingsButton = action(card, 'Sync settings', 'Settings', preferences, speedNames[mode])
-  settingsButton.lastChild.prepend(icon(speedIcons[mode], 14))
+  action(card, 'Sync settings', 'Settings', preferences)
 }
 export function wifi(target) {
   if (!options) return
@@ -358,7 +364,8 @@ export function scope(folder = null, selected = store.path, chosen = false) {
     }
     const count = pages().length
     description.textContent = count + (count === 1 ? ' page' : ' pages') +
-      (choice === 'page' ? ' · Edits sync both ways.' : ' · Includes future pages here. Edits sync both ways.')
+      (choice === 'page' ? ' · Edits sync both ways.' :
+        choice === 'all' && keep ? ' · New pages and folders sync both ways.' : ' · Includes future pages here. Edits sync both ways.')
   }
   function pages() {
     if (choice === 'page') return [selected]
@@ -378,7 +385,7 @@ export function scope(folder = null, selected = store.path, chosen = false) {
     if (key === current) b.classList.add('activeScope')
     rows.push([key, b, covered])
   }
-  const structure = toggle(body, 'Keep folder structure', keep, value => { keep = value })
+  const structure = toggle(body, 'Keep folder structure', keep, value => { keep = value; select(choice) })
   body.append(description)
   start = submit('Start sync', async () => {
     if (choice === 'page' ? byPath(selected) :
@@ -424,6 +431,12 @@ function manage() {
   const { body } = modal('Sharing · ' + settings().name)
   const incoming = new Set(cfg.links.filter(l => l.remoteScope).map(l => scopeName(l.remoteScope)))
   if (incoming.size) body.append(el('small', 'caption', 'From ' + cfg.name + ' · ' + [...incoming].join(', ')))
+  if (cfg.incomingNotebook && !cfg.rules.some(r => !r.root))
+    toggle(body, 'Share new pages and folders from here', cfg.returnNew !== false, on => {
+      cfg.returnNew = on
+      if (!on) cfg.future = []
+      changed()
+    })
   if (cfg.rules.length) body.append(el('small', 'caption', 'Auto-share new pages'))
   if (!cfg.rules.length && !cfg.links.length) body.append(el('p', '', 'No shared pages.'))
   for (const rule of cfg.rules) action(body, rule.root || 'Entire notebook', 'Folder', () => {
@@ -469,33 +482,61 @@ function review() {
     action(body, 'Leave unlinked', 'Unlink', () => { session.skip(peer); $('dialog').close() })
   }
 }
+function speedControl(parent) {
+  const owner = session
+  const panel = el('div', 'speedPanel')
+  const modes = Object.keys(speedNames)
+  const hints = ['Groups edits to save battery.', 'Sends changes several times a second.',
+    'Sends on pen lift. Uses more battery.']
+  const title = el('div', 'speedTitle')
+  const current = el('span')
+  title.append(el('b', '', 'Sync speed'), current)
+  const slider = el('input')
+  Object.assign(slider, { type: 'range', min: '0', max: '2', step: '1' })
+  slider.setAttribute('aria-label', 'Sync speed')
+  const rail = el('div', 'speedRail')
+  const thumb = el('div', 'speedKnob')
+  const spark = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  spark.setAttribute('viewBox', '0 -14 200 28')
+  spark.setAttribute('preserveAspectRatio', 'none')
+  spark.setAttribute('aria-hidden', 'true')
+  spark.innerHTML = `
+    <path pathLength="100" d="M1 0L13-2 24-7 21-3 34-5 44-1 54-2 68-9 64-4 79-6 86-2 99 0 111-5 119-4 132-10 127-4 139-6 150-1 161-2 174-8 170-4 184-6 199 0"/>
+    <path pathLength="100" d="M1 0L17 4 27 2 41 8 38 4 49 6 62 1 74 3 85 8 83 4 99 0 113 3 128 1 137 5 147 4 158 10 155 5 166 7 180 2 189 4 199 0"/>
+    <path pathLength="100" d="M1 0L20 1 37-2 53 2 64 0 81-1 100 1 123-2 142 1 166-1 185 1 199 0"/>`
+  rail.append(el('div', 'speedLine'), spark, thumb, slider)
+  const labels = el('div', 'syncSpeed')
+  const hint = el('small', 'speedHint')
+  panel.append(title, rail, labels, hint)
+  parent.append(panel)
+  const buttons = modes.map((mode, i) => {
+    const b = button(labels, speedNames[mode], null, () => apply(i))
+    b.prepend(icon(speedIcons[mode], 14))
+    return b
+  })
+  function apply(i) {
+    owner.setSpeed(modes[i])
+    panel.reflect()
+  }
+  slider.oninput = () => apply(slider.valueAsNumber)
+  panel.reflect = () => {
+    const mode = owner.syncSpeed(), i = modes.indexOf(mode)
+    if (panel.dataset.mode === mode) return
+    panel.classList.toggle('charged', !!panel.dataset.mode && mode === 'stroke')
+    panel.dataset.mode = mode
+    panel.style.setProperty('--speed', i * 50 + '%')
+    slider.value = String(i)
+    slider.setAttribute('aria-valuetext', speedNames[mode])
+    current.textContent = speedNames[mode]
+    hint.textContent = hints[i]
+    buttons.forEach((b, index) => b.setAttribute('aria-pressed', String(i === index)))
+  }
+  panel.reflect()
+}
 function preferences() {
   const cfg = settings()
   const { body } = modal(cfg.peer ? 'Sync settings · ' + cfg.name : 'Sync settings')
-  body.append(el('small', 'caption', 'Sync speed'))
-  const hints = {
-    standard: 'Groups edits to save battery.',
-    continuous: 'Sends changes several times a second as you write.',
-    stroke: 'Sends on pen lift. Best for teaching. Uses more battery.',
-  }
-  const hint = el('p', 'speedHint', hints[session.syncSpeed()])
-  const speeds = segments(body, speedNames,
-    session.syncSpeed(), mode => { session.setSpeed(mode); hint.textContent = hints[mode] })
-  Object.values(speedIcons).forEach((symbol, i) => speeds.children[i].prepend(icon(symbol, 16)))
-  speeds.classList.add('syncSpeed')
-  speeds.setAttribute('role', 'group')
-  speeds.setAttribute('aria-label', 'Sync speed')
-  body.append(hint)
-  function reflect() {
-    const mode = session.syncSpeed()
-    hint.textContent = hints[mode]
-    for (const [i, key] of Object.keys(hints).entries()) {
-      speeds.children[i].classList.toggle('sel', key === mode)
-      speeds.children[i].setAttribute('aria-pressed', key === mode)
-    }
-  }
-  window.addEventListener('wifiState', reflect)
-  $('dialog').addEventListener('close', () => window.removeEventListener('wifiState', reflect), { once: true })
+  if (!cfg.peer) speedControl(body)
   toggle(body, 'Reconnect when WhyNote opens', cfg.auto, value => { cfg.auto = value; changed() })
   toggle(body, 'Keep folder structure by default', cfg.keep, value => { cfg.keep = value; changed() })
   if (!cfg.peer) return

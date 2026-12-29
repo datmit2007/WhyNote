@@ -132,6 +132,7 @@ function createSession(slot) {
       }
     }
     return {
+      notebook: cfg.rules.some(r => !r.root && r.keep),
       speed: cfg.speed, links: summary(cfg), removed: cfg.removed, folders: folders(),
       moves: cfg.folderMoves, receipts: cfg.receipts,
       // A name collision can block an incoming page before it has a link.
@@ -143,6 +144,13 @@ function createSession(slot) {
     state.remotePaused = !!message.paused
     if (paused() || !Array.isArray(message.links)) return signal()
     receiveSpeed(message.speed)
+    const notebook = message.notebook === true || (message.notebook === undefined &&
+      message.links.some(l => l.keep && l.scope?.kind === 'notebook'))
+    if (notebook !== cfg.incomingNotebook) {
+      cfg.incomingNotebook = notebook
+      if (!notebook) cfg.future = []
+      changed()
+    }
     for (const l of [...cfg.links]) if (message.removed.includes(l.key)) {
       unlink(cfg, l)
       pending.delete(l.id)
@@ -180,6 +188,26 @@ function createSession(slot) {
   }
   async function fillFolders(message) {
     const cfg = settings()
+    // Reconfirm the scope before offering creations queued during an outage.
+    if (cfg.incomingNotebook && cfg.returnNew !== false) {
+      const pages = cfg.future.filter(e => !e.folder).slice(0, 5)
+      for (const entry of pages) {
+        if (paused() || cfg.disconnected || !cfg.future.includes(entry)) break
+        if (store.library.pages.includes(entry.path) && !cfg.exclude.includes(entry.path)) {
+          try { await fileTask(() => sharePage(entry.path, true, entry.id)) }
+          catch (error) {
+            if (error !== retry && !entry.failed) {
+              entry.failed = true
+              toast('Could not share ' + store.title(entry.path) + '. ' + error.message)
+            }
+            cfg.future = cfg.future.filter(e => e !== entry).concat(entry)
+            continue
+          }
+        }
+        cfg.future = cfg.future.filter(e => e !== entry)
+        changed()
+      }
+    }
     const list = message.folders || []
     const outstanding = cfg.folderMoves.filter(m => !message.receipts?.includes(m.id))
     if (outstanding.length !== cfg.folderMoves.length) {
@@ -518,6 +546,7 @@ function createSession(slot) {
     for (const l of settings().links) l.synced = null
     signal()
   }
+  const failedReads = new Map()
   async function maintain() {
     const cfg = settings()
     if (!cfg.peer || cfg.disconnected || state.selecting || (document.hidden && isIPad)) return
@@ -531,17 +560,20 @@ function createSession(slot) {
     const version = generation
     try {
       if (!paused()) {
-        const paths = scopePages(cfg, store.library.pages)
+        const paths = scopePages(cfg, store.library.pages).filter(path => !(failedReads.get(path) > Date.now()))
         for (const path of paths.slice(0, 5)) {
           const rule = cfg.rules.find(r => !r.root || path.startsWith(r.root + '/'))
           if (!rule || cfg.disconnected || paused() || version !== generation) break
-          try { await fileTask(() => sharePage(path, rule.keep)) }
+          try {
+            await fileTask(() => sharePage(path, rule.keep))
+            failedReads.delete(path)
+          }
           catch (e) {
             // Keep the heartbeat and other pages moving while one file is busy.
             if (e === retry) continue
-            cfg.exclude.push(path)
-            changed()
-            toast('Could not share ' + store.title(path) + '. ' + e.message)
+            // A transient read failure is not an explicit unshare.
+            if (!failedReads.has(path)) toast('Could not share ' + store.title(path) + '. ' + e.message)
+            failedReads.set(path, Date.now() + 10000)
           }
         }
       }
@@ -625,7 +657,7 @@ function createSession(slot) {
       baseline = null
       duplicates.clear()
       pending.clear()
-      Object.assign(cfg, { peer: null, disconnected: false, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [] })
+      Object.assign(cfg, { future: [], incomingNotebook: false, returnNew: true, peer: null, disconnected: false, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [] })
       phase('idle')
     }
     await store.syncPrefs()

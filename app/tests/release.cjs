@@ -9,7 +9,7 @@ module.exports = async ({ p, click, shot, wait, errors }) => {
   await p.keyboard.press('Escape')
   await click('#wifi')
   await click('#popup button:has-text("Sync settings")')
-  assert.equal(await p.locator('.syncSpeed .sel').innerText(), 'Per stroke')
+  assert.equal(await p.locator('.syncSpeed [aria-pressed=true]').innerText(), 'Per stroke')
   await p.keyboard.press('Escape')
   await click('#settings')
   await click('#categories button:has-text("Updates")')

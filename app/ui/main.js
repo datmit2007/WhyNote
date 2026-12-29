@@ -333,6 +333,7 @@ async function createEntry(id, folder) {
   if (folder) {
     await host('folder', { path: id })
     library.folders.push(id)
+    window.dispatchEvent(new CustomEvent('notebookCreated', { detail: { path: id, folder: true } }))
     nextFolder = id
     reveal(id)
     tree()
@@ -568,9 +569,13 @@ function browse() {
   $('path').prepend(back, forward)
   $('crumb').ondblclick = () => rename()
   $('pageTitle').onclick = () => rename(path, false, $('pageTitle'))
-  if (isIPad) {
-    const remove = add('path', 'removeSelection', 'Delete selection', 'Trash2', removeSelection)
-    remove.hidden = true
+  $('tree').oncontextmenu = e => {
+    if (e.target.closest('.row, input, button')) return
+    e.preventDefault()
+    menu($('tree'), [
+      ['New page', () => newPage(''), 'FilePlus'],
+      ['New folder', () => newFolder(''), 'FolderPlus'],
+    ], e)
   }
   add('path', 'wifi', 'Wi-Fi sync', 'Wifi', () => wifi())
   add('path', 'pin', 'Bookmark page', 'Bookmark', () => star(path))

@@ -69,6 +69,17 @@ function createFiles(slot) {
     cfg.folderMoves ||= []
     cfg.receipts ||= []
     cfg.peerFolders ||= []
+    cfg.future ||= []
+    // Only local creations are eligible for the return direction. Never
+    // enumerate existing private pages, incoming copies or recovery files.
+    cfg.incomingNotebook ??= cfg.links.some(l => l.keep && l.remoteScope?.kind === 'notebook')
+    window.addEventListener('notebookCreated', ({ detail }) => {
+      if (!cfg.peer) return
+      if (!detail.folder) cfg.exclude = cfg.exclude.filter(path => path !== detail.path)
+      if (cfg.incomingNotebook && cfg.returnNew !== false && !cfg.rules.some(r => !r.root))
+        cfg.future.push({ ...detail })
+      changed()
+    })
     // A tag is valid for a running editor, never assume a page was unchanged
     // after a restart or an external change while the editor was closed.
     for (const l of cfg.links) {
@@ -93,12 +104,17 @@ function createFiles(slot) {
       }
       if (!slot) for (const [key, path] of Object.entries(primary.known))
         primary.known[key] = mapped(path, from, to, folder)
+      for (const entry of cfg.future) {
+        if (entry.folder && folder && entry.path === from) entry.path = to
+        else entry.path = mapped(entry.path, from, to, folder)
+      }
       moveLinks(cfg, from, to, folder)
       changed()
     })
     window.addEventListener('notebookTrash', ({ detail }) => {
       if (!slot) for (const [key, path] of Object.entries(primary.known))
         if (path === detail) delete primary.known[key]
+      cfg.future = cfg.future.filter(entry => entry.path !== detail)
       const l = byPath(detail)
       if (l) unlink(settings(), l)
       settings().rules = settings().rules.filter(r => r.root !== detail)
@@ -149,10 +165,11 @@ function createFiles(slot) {
     changed()
     return link
   }
-  async function sharePage(path, keep) {
+  async function sharePage(path, keep, expectedID) {
     if (byPath(path)) return byPath(path)
     if (store.path === path) store.dirty()
     const { doc } = await read(path, true)
+    if (expectedID && expectedID !== doc.id) throw Error('Page identity changed.')
     const l = linkPage(doc.id, path, keep)
     l.origin = true
     return l
@@ -268,7 +285,7 @@ function createFiles(slot) {
       path = uniquePath(path, store.library.pages)
     }
     await ensureFolder(store.parent(path))
-    await store.create(path, data)
+    await store.create(path, data, false)
     const l = linkPage(peer.id, path, peer.keep, peer.key)
     if (path !== name) l.alias = name
     if (client) await checkpoint(l, data.doc, name)
@@ -282,14 +299,17 @@ function createFiles(slot) {
     const path = store.library.pages.includes(stem) ? uniquePath(stem, store.library.pages) : stem
     // A recovery copy must never be mistaken for the shared page.
     data.doc.id = uuid()
-    await store.create(path, data)
+    await store.create(path, data, false)
     for (const cfg of devices()) if (!cfg.exclude.includes(path)) cfg.exclude.push(path)
     changed()
     hooks.refresh()
     return path
   }
   function folders() {
-    return store.library.folders.filter(f => settings().rules.some(r => r.keep && (f === r.root || under(f, r.root))))
+    const cfg = settings()
+    const added = new Set(cfg.future.filter(entry => entry.folder).map(entry => entry.path))
+    return store.library.folders.filter(f => added.has(f) ||
+      cfg.rules.some(r => r.keep && (f === r.root || under(f, r.root))))
   }
 
   return { settings, byID, byPath, initFiles, check, snapshot, write, linkPage, sharePage, ensureFolder, receiveFolderMove, renameLinked, checkpoint, history, receivePage, backup, folders }

@@ -232,7 +232,11 @@ function eraserOptions(p) {
     choose('erase')
     remember()
   }
-  segments(p, { stroke: 'Whole stroke', partial: 'Partial' }, prefs.eraser, select)
+  segments(p, { stroke: 'Whole stroke', partial: 'Partial' }, prefs.eraser, mode => {
+    select(mode)
+    popup($('erase'), eraserOptions)
+  })
+  if (prefs.eraser !== 'partial') return
   p.append(el('hr'), el('small', '', 'Partial eraser size'))
   segments(p, { 10: 'Small', 20: 'Medium', 36: 'Large' }, prefs.eraseWidth, (k) => {
     prefs.eraseWidth = Number(k)
@@ -373,10 +377,42 @@ export function tools() {
         prefs.zoom === z,
       ])
     )
-  add('magnify', 'Zoom', 'ZoomIn', null, zoom)
+  const magnify = add('magnify', 'Zoom', 'ZoomIn')
   add('focus', 'Focus mode', 'Maximize', focus)
-  const b = button($('status'), '100%', null, () => popup(b, zoom))
+  const b = button($('status'), '100%', null, null)
   b.id = 'zoom'
+  let pendingZoom, source
+  function cancelZoom() {
+    clearTimeout(pendingZoom)
+    source = null
+  }
+  for (const control of [magnify, b]) {
+    control.style.touchAction = 'manipulation'
+    control.dataset.tip = 'Zoom · Double-tap for 100%'
+    control.onclick = e => {
+      hide()
+      const reset = source === control
+      cancelZoom()
+      if (reset) {
+        layout('100%')
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+          b.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 180 })
+      } else if (!e.detail && !e.pointerType) popup(control, zoom)
+      else {
+        // Avoid a menu under the second tap, especially near the screen edge.
+        source = control
+        pendingZoom = setTimeout(() => {
+          cancelZoom()
+          popup(control, zoom)
+        }, 270)
+      }
+    }
+  }
+  document.addEventListener('pointerdown', e => {
+    if (source && !source.contains(e.target)) cancelZoom()
+  }, true)
+  window.addEventListener('keydown', cancelZoom, true)
+  window.addEventListener('blur', cancelZoom)
   window.addEventListener('tools', () => {
     $('undo').disabled = !canUndo()
     $('redo').disabled = !canRedo()

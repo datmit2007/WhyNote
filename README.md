@@ -1,6 +1,6 @@
 # WhyNote 1.3 · Windows, Mac and iPad
 
-**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 16
+**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 17
 
 Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNote.exe**. Windows requires .NET Framework 4.8 and WebView2.
 
@@ -9,6 +9,13 @@ Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNot
 **Mac** — On Apple silicon with macOS 15 or later, use the locally built app in `~/Applications`. To build it from source with Xcode installed, run `bash macos/build.sh` and copy `macos/.build/WhyNote.app` to that folder. This personal build uses local signing. Notes, exports, recently deleted items and settings are under `~/Library/Application Support/WhyNote`. Use Command in place of Ctrl for keyboard shortcuts.
 
 **iPad** — Open `ipad/WhyNote.xcodeproj` on a Mac, choose your signing team and iPad, and run the WhyNote scheme. Use the same signing team and bundle ID to update in place. Development builds need to be signed again when their provisioning profile expires.
+
+## Build 17
+
+- Choose **Wi-Fi** and select a device. Drag the speed slider or tap a label. **Per stroke** briefly lights up in the current theme. Reduced Motion disables the effect.
+- With **Entire notebook** and **Keep folder structure** enabled, newly created pages and folders sync in both directions. The receiving device keeps its older private pages local. To stop returning new entries, open **Manage sharing** and switch off **Share new pages and folders from here**. Update both devices for this behavior.
+- Right-click blank space in the sidebar to create a page or folder at the top level. **Select** and **Lasso select** both offer **Center** and **Delete**.
+- Tap the zoom control once for presets or twice for 100%. Eraser sizes appear only under **Partial**.
 
 ## What changed in 1.3
 
@@ -19,7 +26,7 @@ Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNot
 ## What changed in 1.2
 
 - Choose **Lasso select** and loop around the formula. **Center** moves the group horizontally between the left margin and writing guide, even when the guide is hidden. **Delete** removes it. Both actions support Undo.
-- Open **Wi-Fi → Sync settings** on either paired device. **Standard** keeps the previous pace. **Continuous** checks for changes about every third of a second. **Per stroke** sends on pen lift when a connection is available. Choose this for teaching. Faster modes use more battery and bandwidth. A busy peer or weak connection can delay delivery.
+- Open **Wi-Fi** on either paired device. **Standard** keeps the previous pace. **Continuous** checks for changes about every third of a second. **Per stroke** sends on pen lift when a connection is available. Choose this for teaching. Faster modes use more battery and bandwidth. A busy peer or weak connection can delay delivery.
 - On Windows and Mac, open **Settings → Updates → Connect GitHub**. For this private repository, create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to WhyNote with **Contents → Read-only**. Paste it into the native prompt on each desktop. WhyNote stores it in the macOS Keychain or Windows user-protected storage. Use **Change access** to replace it if it expires. GitHub access is optional for writing and local Wi-Fi.
 - With **Check automatically** enabled, the app checks at startup and every six hours while visible. **Update now** downloads and verifies the package, saves the notebook and restarts the app. Keep the app in a writable folder. If file replacement fails, the installer attempts to restore the previous files. Keep your own backups.
 

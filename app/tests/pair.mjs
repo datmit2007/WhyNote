@@ -360,3 +360,58 @@ for (const first of ['pc','pad']) test('startup ' + first + ' first, lost handsh
   assert.deepEqual(routes.slice(-2),['Desktop','Desktop'])
   assert.equal(pad.store.prefs.wifi.peer,old.pc.store.prefs.wifi.self)
 })
+
+for (const initiator of ['pc','pad']) test('structured notebook adds future pages both ways, including empty folders and offline rename · '+initiator, async t => {
+  const pair = await paired(t)
+  const owner = pair[initiator], other = owner === pair.pc ? pair.pad : pair.pc
+  const tick = async () => { await pair.pc.sync(); await pair.pad.sync() }
+  await other.store.create('Pre-existing private')
+  await owner.store.create('Shared')
+  owner.syncFiles.settings().rules.push({root:'', keep:true})
+  await tick()
+  await tick()
+  await other.store.load('Shared')
+  const config = other.syncFiles.settings()
+  assert.equal(config.incomingNotebook, true)
+  config.paused = true
+  for (const path of ['Exam','Empty']) {
+    await other.host('folder',{path})
+    other.store.library.folders.push(path)
+    other.window.dispatchEvent(new CustomEvent('notebookCreated',{detail:{path,folder:true}}))
+  }
+  await other.store.create('Exam/New')
+  await other.host('move',{path:'Exam',to:'Math',folder:true})
+  other.store.relocate('Exam','Math',true)
+  await other.store.scan()
+  await tick()
+  assert.equal(owner.pages.size,1)
+  config.paused = false
+  for (let i=0;i<5;i++) await tick()
+  assert.deepEqual([...owner.pages.keys()].sort(),['Math/New','Shared'])
+  assert.deepEqual([...owner.folders].sort(),['Empty','Math'])
+  assert.equal(other.store.path,'Shared')
+  assert.equal(owner.pages.get('Math/New').doc.id,other.pages.get('Math/New').doc.id)
+  assert.equal(config.future.filter(e=>!e.folder).length,0)
+  other.peer.skip(other.syncFiles.byPath('Math/New'))
+  for (let i=0;i<3;i++) await tick()
+  assert.equal(owner.syncFiles.byPath('Math/New'),undefined)
+  config.returnNew=false
+  await other.store.create('Personal')
+  await tick()
+  await tick()
+  assert.ok(!owner.pages.has('Personal'))
+})
+test('empty notebook works both ways and stopping it drops offline creations', async t => {
+  const {pc,pad}=await paired(t)
+  pad.syncFiles.settings().rules.push({root:'',keep:true})
+  await pad.sync()
+  await pc.store.create('First')
+  await pad.sync()
+  assert.ok(pad.pages.has('First'))
+  await pc.store.create('Local')
+  pad.syncFiles.settings().rules=[]
+  await pad.sync()
+  await pad.sync()
+  assert.equal(pc.syncFiles.settings().incomingNotebook,false)
+  assert.ok(!pad.pages.has('Local'))
+})

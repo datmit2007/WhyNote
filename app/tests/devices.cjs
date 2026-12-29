@@ -8,6 +8,24 @@ module.exports = async ({ p, click, shot, errors }) => {
   })
   const area = '#popup'
   const action = name => click('#popup button[aria-label="' + name + '"]')
+  for (const id of ['#zoom', '#magnify']) {
+    await click(id)
+    await click('#popup button:text-is("150%"), #popup button:has-text("150%")')
+    await p.locator(id).dblclick({delay:40})
+    await p.waitForTimeout(320)
+    assert.equal(await p.locator('#zoom').innerText(),'100%')
+    assert.ok(await p.locator('#popup').isHidden())
+  }
+  if (kind !== 'iPad') {
+    const tree = p.locator('#tree')
+    const box = await tree.boundingBox()
+    await tree.click({button:'right', position:{x:50,y:box.height - 30}})
+    await shot(kind+'Sidebar','#popup')
+    assert.deepEqual(await p.locator('#popup button').allInnerTexts(),['New page','New folder'])
+    await click('#popup button:has-text("New folder")')
+    await p.waitForSelector('#tree #inlineName')
+    await p.keyboard.press('Escape')
+  }
   await click('#wifi')
   await shot(kind + 'Connect', area)
   if (kind === 'Mac') {
@@ -49,13 +67,37 @@ module.exports = async ({ p, click, shot, errors }) => {
   assert.deepEqual(await flags(), [false,true])
   await action('Resume sync')
   assert.deepEqual(await flags(), [false,false])
-  await action('Sync settings')
-  await shot(kind + 'Speed', '#dialog')
+  const slider = p.locator('.speedRail input')
+  const track = await slider.boundingBox()
+  await p.mouse.move(track.x + 12, track.y + track.height / 2)
+  await p.mouse.down()
+  await p.mouse.move(track.x + track.width - 12, track.y + track.height / 2, {steps:12})
+  await p.mouse.up()
+  assert.equal(await slider.inputValue(), '2')
+  await click('.syncSpeed button:text-is("Standard")')
+  await slider.focus()
+  await p.keyboard.press('ArrowRight')
+  assert.equal(await slider.inputValue(), '1')
   await click('.syncSpeed button:text-is("Per stroke")')
+  assert.equal(await slider.inputValue(), '2')
+  await shot(kind + 'Speed', '#popup')
+  for (const theme of ['Typewriter','Crimson','Lavender','Default']) {
+    await p.evaluate(({theme,kind}) => {
+      document.body.dataset.theme = theme
+      if (kind === 'Mac') document.body.dataset.mode = 'light'
+    }, {theme,kind})
+    await click('.syncSpeed button:text-is("Standard")')
+    await p.waitForTimeout(205)
+    await click('.syncSpeed button:text-is("Per stroke")')
+    await p.waitForTimeout(205)
+    await shot(kind + theme, '.speedPanel')
+  }
+  await action('Sync settings')
+  await shot(kind + 'Preferences', '#dialog')
   await p.keyboard.press('Escape')
   await click('#wifi')
   await p.locator('.syncDevices button').first().click()
-  assert.ok((await p.locator('#popup').innerText()).includes('Standard'))
+  assert.equal(await slider.inputValue(), '0')
   await action('Sharing scope…')
   await shot(kind + 'Scope', '#dialog')
   assert.deepEqual(errors, [])
