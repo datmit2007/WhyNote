@@ -2,6 +2,7 @@ import { $, el, modal, toast, isIPad, isMac, host, button, icon, popup, hide } f
 import * as store from './store.js'
 import { changed, fileTask } from './syncFiles.js'
 import { under, sharedScope } from './links.js'
+import { discharge } from './lightning.js'
 import { sessions, setup } from './peer.js'
 
 let session = sessions[0]
@@ -164,6 +165,8 @@ function toggle(box, title, value, apply) {
 function fill(card) {
   const { state } = session
   const cfg = settings(), current = byPath(store.path)
+  // Keep a running discharge intact across background status updates.
+  const speed = card.querySelector('.speedPanel')
   card.replaceChildren()
   const header = el('div', 'syncHeading')
   header.append(el('b', '', 'Wi-Fi sync'), el('i'))
@@ -196,7 +199,8 @@ function fill(card) {
     if (isMac && !otherCfg.peer) action(card, windows ? 'Pair with iPad' : 'Pair with Windows',
       windows ? 'Tablet' : 'Monitor', () => switchTo(other))
   } else {
-    speedControl(card)
+    if (speed) card.append(speed)
+    else speedControl(card)
     card.append(el('hr'))
     if (cfg.incomingNotebook && !cfg.rules.some(r => !r.root))
       card.append(el('small', '', cfg.returnNew === false ? 'New pages stay on this device.' :
@@ -496,15 +500,12 @@ function speedControl(parent) {
   slider.setAttribute('aria-label', 'Sync speed')
   const rail = el('div', 'speedRail')
   const thumb = el('div', 'speedKnob')
-  const spark = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  spark.setAttribute('viewBox', '0 -14 200 28')
-  spark.setAttribute('preserveAspectRatio', 'none')
-  spark.setAttribute('aria-hidden', 'true')
-  spark.innerHTML = `
-    <path pathLength="100" d="M1 0L13-2 24-7 21-3 34-5 44-1 54-2 68-9 64-4 79-6 86-2 99 0 111-5 119-4 132-10 127-4 139-6 150-1 161-2 174-8 170-4 184-6 199 0"/>
-    <path pathLength="100" d="M1 0L17 4 27 2 41 8 38 4 49 6 62 1 74 3 85 8 83 4 99 0 113 3 128 1 137 5 147 4 158 10 155 5 166 7 180 2 189 4 199 0"/>
-    <path pathLength="100" d="M1 0L20 1 37-2 53 2 64 0 81-1 100 1 123-2 142 1 166-1 185 1 199 0"/>`
-  rail.append(el('div', 'speedLine'), spark, thumb, slider)
+  const track = el('div', 'speedLine')
+  const flow = el('div', 'speedFlow')
+  track.setAttribute('aria-hidden', 'true')
+  for (let i = 0; i < 7; i++) flow.append(el('i'))
+  track.append(flow)
+  rail.append(track, thumb, slider)
   const labels = el('div', 'syncSpeed')
   const hint = el('small', 'speedHint')
   panel.append(title, rail, labels, hint)
@@ -515,6 +516,8 @@ function speedControl(parent) {
     return b
   })
   function apply(i) {
+    // Tapping Per stroke again replays the effect without sending another speed change.
+    if (modes[i] === 'stroke' && owner.syncSpeed() === 'stroke') return discharge(panel, rail)
     owner.setSpeed(modes[i])
     panel.reflect()
   }
@@ -522,7 +525,7 @@ function speedControl(parent) {
   panel.reflect = () => {
     const mode = owner.syncSpeed(), i = modes.indexOf(mode)
     if (panel.dataset.mode === mode) return
-    panel.classList.toggle('charged', !!panel.dataset.mode && mode === 'stroke')
+    const charge = panel.dataset.mode && mode === 'stroke'
     panel.dataset.mode = mode
     panel.style.setProperty('--speed', i * 50 + '%')
     slider.value = String(i)
@@ -530,6 +533,8 @@ function speedControl(parent) {
     current.textContent = speedNames[mode]
     hint.textContent = hints[i]
     buttons.forEach((b, index) => b.setAttribute('aria-pressed', String(i === index)))
+    if (charge) discharge(panel, rail)
+    else panel.querySelector('canvas')?.remove()
   }
   panel.reflect()
 }

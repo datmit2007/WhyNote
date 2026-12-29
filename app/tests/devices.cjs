@@ -81,6 +81,31 @@ module.exports = async ({ p, click, shot, errors }) => {
   await click('.syncSpeed button:text-is("Per stroke")')
   assert.equal(await slider.inputValue(), '2')
   await shot(kind + 'Speed', '#popup')
+  const flow = p.locator('.speedFlow')
+  const sparks = p.locator('.speedPanel canvas')
+  assert.equal(await sparks.count(), 1)
+  assert.equal(await sparks.evaluate(c => getComputedStyle(c).pointerEvents), 'none')
+  const duration = () => flow.locator('i').first().evaluate(i => i.getAnimations()[0].effect.getTiming().duration)
+  const fast = await duration()
+  await click('.syncSpeed button:text-is("Continuous")')
+  assert.equal(await sparks.count(), 0)
+  assert.ok(await duration() > fast)
+  await p.waitForTimeout(250)
+  const [width, height, visible] = await flow.evaluate(el => [
+    el.offsetWidth, el.offsetHeight, el.parentNode.offsetWidth,
+  ])
+  assert.ok(height >= 9 && Math.abs(width - visible / 2) < 1)
+  await click('.syncSpeed button:text-is("Per stroke")')
+  await click('.syncSpeed button:text-is("Per stroke")')
+  assert.equal(await sparks.count(), 1)
+  await p.emulateMedia({ reducedMotion: 'reduce' })
+  await sparks.waitFor({ state: 'detached' })
+  await click('.syncSpeed button:text-is("Continuous")')
+  await click('.syncSpeed button:text-is("Per stroke")')
+  assert.equal(await slider.inputValue(), '2')
+  assert.equal(await sparks.count(), 0)
+  assert.equal(await flow.evaluate(el => el.getAnimations({subtree:true}).length), 0)
+  await p.emulateMedia({ reducedMotion: 'no-preference' })
   for (const theme of ['Typewriter','Crimson','Lavender','Default']) {
     await p.evaluate(({theme,kind}) => {
       document.body.dataset.theme = theme
@@ -92,6 +117,7 @@ module.exports = async ({ p, click, shot, errors }) => {
     await p.waitForTimeout(205)
     await shot(kind + theme, '.speedPanel')
   }
+  await sparks.waitFor({ state: 'detached' })
   await action('Sync settings')
   await shot(kind + 'Preferences', '#dialog')
   await p.keyboard.press('Escape')
