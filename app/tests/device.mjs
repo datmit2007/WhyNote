@@ -29,7 +29,7 @@ export async function device(ipad = false, mac = false, restart = null) {
       switch (op) {
         case 'lanName': return ipad ? 'Tablet' : 'Desktop'
         case 'lanStart': return 'test'
-        case 'lanExchange': return (env.targets[args.slot] || env.target).request(args.text)
+        case 'lanExchange': return (env.targets[args.slot] || env.target).request(args.text, 0, args.computer)
         case 'lanReply': requests.get(args.request)(args.text); requests.delete(args.request); return
         case 'lanRemember': return 'test'
         case 'lanCheckpoint':

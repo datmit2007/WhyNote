@@ -330,3 +330,33 @@ test('speed is shared, per-stroke delivery uses one patch, stale desktop edits r
   assert.equal(pad.peer.syncSpeed(), 'standard')
   assert.equal(pad.peer.state.issues.size, 0)
 })
+
+for (const first of ['pc','pad']) test('startup ' + first + ' first, lost handshake, changed IP and wake', async t => {
+  const old = await paired(t)
+  const restart = side => device(side === 'pad', false, old[side])
+  const a = await restart(first)
+  const b = await restart(first === 'pc' ? 'pad' : 'pc')
+  const [pc,pad] = first === 'pc' ? [a,b] : [b,a]
+  t.after(() => { a.close(); b.close() })
+  await new Promise(resolve => setImmediate(resolve))
+  let lost = true
+  const routes = []
+  pad.target = { request: async (text, slot, computer) => {
+    routes.push(computer)
+    if (!computer) throw Error('old address')
+    const response = await pc.request(text)
+    if (lost) { lost = false; throw Error('lost response') }
+    return response
+  }}
+  pad.time += 3000
+  await pad.sync()
+  assert.notEqual(pc.peer.state.phase,'online')
+  pad.document.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(resolve => setImmediate(resolve))
+  await pad.sync()
+  assert.equal(pc.peer.state.phase,'online')
+  assert.equal(pad.peer.state.phase,'online')
+  assert.ok(routes.includes(undefined))
+  assert.deepEqual(routes.slice(-2),['Desktop','Desktop'])
+  assert.equal(pad.store.prefs.wifi.peer,old.pc.store.prefs.wifi.self)
+})

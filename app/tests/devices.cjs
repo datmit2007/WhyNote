@@ -33,7 +33,17 @@ module.exports = async ({ p, click, shot, errors }) => {
   assert.equal(await p.locator('.syncDevices button').first().getAttribute('aria-pressed'),'true')
   await p.locator('.syncDevices button').nth(1).click()
   await shot(kind + 'Offline', area)
-  assert.ok((await p.locator('#syncStatus').innerText()).includes('Offline'))
+  assert.match(await p.locator('#syncStatus').innerText(), /^Pending · (Office PC|iPad Air)$/)
+  assert.equal(await p.locator('#wifi').getAttribute('data-sync'),'online')
+  await p.evaluate(async () => {
+    const { sessions } = await import('./peer.js')
+    const store = await import('./store.js')
+    const current = sessions[0].files.byPath(store.path)
+    current.synced = current.tag
+    window.dispatchEvent(new Event('wifiState'))
+  })
+  assert.match(await p.locator('#syncStatus').innerText(), /^Synced · (Office PC|iPad Air)$/)
+  await shot(kind + 'Partial', '#status')
   await action('Pause sync')
   const flags = () => p.evaluate(async () => (await import('./peer.js')).sessions.map(s => !!s.files.settings().paused))
   assert.deepEqual(await flags(), [false,true])

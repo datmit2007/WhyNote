@@ -1,6 +1,6 @@
 # WhyNote 1.3 · Windows, Mac and iPad
 
-**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 15
+**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 16
 
 Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNote.exe**. Windows requires .NET Framework 4.8 and WebView2.
 
