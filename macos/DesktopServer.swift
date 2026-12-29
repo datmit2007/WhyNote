@@ -161,9 +161,17 @@ final class DesktopServer {
                         guard let result else { close(); return }
                         let bytes = Data((result.utf8.count <= 16777216 ? result : #"{"error":"Page too large"}"#).utf8)
                         let size = withUnsafeBytes(of:UInt32(bytes.count).bigEndian) { Data($0) }
-                        client.send(content:size+bytes,completion:.contentProcessed { error in
-                            if error == nil && result.hasPrefix(#"{"ink":true"#) { readFrame() }
-                            else { close() }
+                        let persistent = result.hasPrefix(#"{"ink":true"#)
+                        let context: NWConnection.ContentContext = persistent ? .defaultMessage : .finalMessage
+                        client.send(content: size + bytes, contentContext: context, isComplete: true,
+                                    completion: .contentProcessed { error in
+                            if error != nil { close(); return }
+                            if persistent { readFrame(); return }
+                            // The local stack can accept a full page before the tablet
+                            // has received it. Let the reader close after the last byte.
+                            client.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in
+                                close()
+                            }
                         })
                     }
                 }

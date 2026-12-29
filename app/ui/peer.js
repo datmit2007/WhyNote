@@ -134,7 +134,8 @@ function createSession(slot) {
     let raw
     try {
       raw = await host('lanExchange', {
-        invite, text, ...(viaService ? { service: true } : useName ? { computer: settings().name } : {}),
+        invite, text, discoverMac: isIPad && op === 'hello' && settings().macService === true,
+        ...(viaService ? { service: true } : useName ? { computer: settings().name } : {}),
       })
     } catch {
       if (current !== generation) throw retry
@@ -582,10 +583,16 @@ function createSession(slot) {
         await uploadActive()) return
     const hello = () => send('hello', { ...manifest(), verify: true, opening: state.phase !== 'online' })
     let remote
-    try { remote = await hello() }
-    catch (e) {
-      if (!e.offline || cfg.disconnected || !cfg.name) throw e
-      remote = await hello()
+    // A paired Mac may have both a new IP and a different .local name.
+    // Exhaust the distinct routes in this pass, before the offline backoff.
+    const attempts = !cfg.name ? 1 : isIPad && cfg.macService !== false ? 3 : 2
+    for (let attempt = 1; ; attempt++) {
+      try {
+        remote = await hello()
+        break
+      } catch (e) {
+        if (!e.offline || cfg.disconnected || attempt >= attempts) throw e
+      }
     }
     checkDevice(remote)
     if (remote.challenge) {
@@ -791,6 +798,13 @@ function createSession(slot) {
     function resume() {
       if (!cfg.peer || cfg.disconnected) return
       next = lastHello = 0
+      // A suspended tablet couldn't poll. Give it one fresh handshake
+      // before reporting the computer offline.
+      if (isIPad && currentAge() > 5200) {
+        reconnectAt = Date.now()
+        phase('retrying')
+      }
+      if (running) queued = true
       maintain()
     }
     window.addEventListener('online', resume)

@@ -23,7 +23,9 @@ final class LanExchange: @unchecked Sendable {
         let computer = args["computer"] as? String
         let service = args["service"] as? Bool == true
         guard let lane = args["lane"] as? String, lane == "push" || lane == "pull" else {
-            try LanExchange(invite: invite, text: text, computer: computer, service: service).run(reply)
+            let attempt = try LanExchange(invite: invite, text: text, computer: computer, service: service)
+            // Bound only the handshake. A connected transfer keeps its full response timeout.
+            attempt.run(reply, connectTimeout: args["discoverMac"] as? Bool == true ? 2.4 : 16)
             return
         }
         let index = (args["slot"] as? Int == 1 ? "1" : "0") + lane
@@ -109,9 +111,9 @@ final class LanExchange: @unchecked Sendable {
         }
     }
 
-    func run(_ result: @escaping (Any?, String?) -> Void) {
+    func run(_ result: @escaping (Any?, String?) -> Void, connectTimeout: Double = 16) {
         reply = result
-        queue.asyncAfter(deadline: .now() + 16) { [weak self] in if self?.serial == 0 { self?.finish(nil) } }
+        queue.asyncAfter(deadline: .now() + connectTimeout) { [weak self] in if self?.serial == 0 { self?.finish(nil) } }
         connection.stateUpdateHandler = { [self] state in
             switch state {
             case .failed, .cancelled: finish(nil)
@@ -145,10 +147,19 @@ final class LanExchange: @unchecked Sendable {
     }
 
     private func read(_ size: Int, then: @escaping (Data) -> Void) {
-        connection.receive(minimumIncompleteLength: size, maximumLength: size) { data, _, _, _ in
-            guard let data, data.count == size else { self.finish(nil); return }
-            then(data)
+        var buffer = Data()
+        func receiveNext() {
+            let remaining = size - buffer.count
+            connection.receive(minimumIncompleteLength: 1, maximumLength: min(remaining, 65536)) {
+                data, _, complete, error in
+                guard let data, !data.isEmpty else { self.finish(nil); return }
+                buffer.append(data)
+                if buffer.count == size { then(buffer) }
+                else if complete || error != nil { self.finish(nil) }
+                else { receiveNext() }
+            }
         }
+        receiveNext()
     }
 
     private func finish(_ text: String?) {

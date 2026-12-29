@@ -5,7 +5,7 @@
 <key>CFBundleExecutable</key><string>WhyNote</string>
 <key>CFBundleIdentifier</key><string>io.github.datmit2007.WhyNote.mac</string>
 <key>CFBundleShortVersionString</key><string>1.4.1</string>
-<key>CFBundleVersion</key><string>21</string>
+<key>CFBundleVersion</key><string>23</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>WhyNote</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>

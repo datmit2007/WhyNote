@@ -422,7 +422,9 @@ test('iPad rediscovers the paired Mac by service and keeps using it when address
   }}
   await mac.store.create('Class')
   await share(mac,0,'Class')
-  for (let i=0;i<6;i++) await pad.sync(1)
+  await pad.sync(1)
+  assert.equal(cfg.route, 'service', 'try Bonjour within the first reconnect pass')
+  for (let i=0;i<5;i++) await pad.sync(1)
   assert.deepEqual(routes.slice(0,3),['address','name','service'])
   assert.ok(routes.slice(2).every(r => r === 'service'))
   assert.equal(cfg.route, 'service')
