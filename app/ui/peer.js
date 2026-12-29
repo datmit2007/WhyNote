@@ -18,7 +18,7 @@ function createSession(slot) {
     phase: 'idle', last: 0, issues: new Map(), busy: new Set(), remotePaused: false,
   }
   let invite, name, lastContact = 0, next = 0, running = false, generation = 0
-  let serving = false, reconnectAt = 0, failCount = 0
+  let serving = false, reconnectAt = 0, useName = false, challenge
   const pending = new Map()
   // One shared preference per pair. A logical clock avoids depending on
   // synchronized system clocks. Resolve simultaneous choices deterministically.
@@ -56,14 +56,13 @@ function createSession(slot) {
     state.phase = value
     if (value === 'online' && ['offline', 'retrying', 'waiting'].includes(old))
       toast(settings().name + ' connected')
-    if (value === 'offline' || (old === 'online' && value === 'disconnected'))
-      toast((settings().name || 'Device') + ' disconnected. Changes stay on this device.')
+    if ((old === 'online' && value === 'disconnected') || (value === 'offline' && lastContact > 0))
+      toast((settings().name || 'Device') + ' disconnected.')
     signal()
   }
   function contact() {
     state.reason = null
     lastContact = Date.now()
-    failCount = 0
     phase('online')
   }
   function wire(op, args = {}) {
@@ -90,10 +89,13 @@ function createSession(slot) {
     let raw
     try {
       raw = await host('lanExchange', {
-        invite, text, ...(failCount % 3 === 2 ? { computer: settings().name } : {}),
+        invite, text, ...(useName ? { computer: settings().name } : {}),
       })
     } catch {
-      failCount++
+      if (current !== generation) throw retry
+      // Keep using the last working route, including for subsequent writes.
+      // Only retry discovery on a read-only handshake, never replay a put.
+      if (settings().peer && settings().name) useName = !useName
       throw Object.assign(Error('Check Wi-Fi and Local Network access.'), { offline: true })
     }
     if (current !== generation) throw retry
@@ -102,7 +104,7 @@ function createSession(slot) {
       'Check that both devices use WhyNote 1.3.' : result.error)
     if (result.retry) throw retry
     if (result.disconnected) { phase('disconnected'); throw retry }
-    if (op !== 'bye' && op !== 'pair') contact()
+    if (op !== 'bye' && op !== 'pair' && op !== 'hello') contact()
     return result
   }
 
@@ -264,6 +266,7 @@ function createSession(slot) {
       if (state.phase !== 'pairing' && !cfg.peer) throw Error('Open pairing on the computer.')
       if (message.paired === cfg.self) throw Error('This device is already paired.')
       checkDevice(message)
+      await store.syncPrefs()
       contact()
       return wire('paired')
     }
@@ -274,12 +277,24 @@ function createSession(slot) {
       phase('disconnected')
       return { ok: true }
     }
-    contact()
+    // New clients echo a fresh challenge after either end restarts. Receiving
+    // a request alone does not prove the tablet received our reply.
+    if (message.op === 'hello' && message.verify && (message.opening || state.phase !== 'online' || challenge)) {
+      if (!challenge || message.echo !== challenge) {
+        challenge = crypto.randomUUID()
+        if (state.phase === 'online') phase('retrying')
+        return wire('hello', { challenge })
+      }
+      challenge = null
+    }
     if (message.op === 'hello') {
       readManifest(message)
       if (!paused()) await fillFolders(message)
-      return wire('hello', manifest())
+      const response = wire('hello', manifest())
+      contact()
+      return response
     }
+    contact()
     if (paused() || serving) throw retry
     serving = true
     const m = message.peer
@@ -461,9 +476,21 @@ function createSession(slot) {
     const cfg = settings()
     if (syncSpeed() !== 'standard' && state.phase === 'online' && Date.now() - lastHello < 1000 &&
         await uploadActive()) return
-    const remote = await send('hello', manifest())
-    lastHello = Date.now()
+    const hello = () => send('hello', { ...manifest(), verify: true, opening: state.phase !== 'online' })
+    let remote
+    try { remote = await hello() }
+    catch (e) {
+      if (!e.offline || cfg.disconnected || !cfg.name) throw e
+      remote = await hello()
+    }
     checkDevice(remote)
+    if (remote.challenge) {
+      remote = await send('hello', { ...manifest(), verify: true, echo: remote.challenge })
+      checkDevice(remote)
+      if (remote.challenge) throw retry
+    }
+    lastHello = Date.now()
+    contact()
     readManifest(remote)
     if (paused() || state.selecting) return
     await fillFolders(remote)
@@ -538,6 +565,7 @@ function createSession(slot) {
         syncSpeed() !== 'standard' && !state.reason && version === generation
       const delay = !fast ? (online ? 1050 : 2400) : syncSpeed() === 'stroke' ? (queued ? 0 : 180) : 320
       next = Date.now() + delay
+      if (queued && !online && !cfg.disconnected) next = 0
       if (fast) schedule(delay)
     }
   }
@@ -545,6 +573,8 @@ function createSession(slot) {
     settings().disconnected = false
     reconnectAt = Date.now()
     next = 0
+    if (client && !running) invite = null
+    if (running) queued = true
     phase('retrying')
     changed()
     maintain()
@@ -558,12 +588,14 @@ function createSession(slot) {
       invite = await host('lanStart', code ? { reverse: code } : {})
       return invite
     }
+    useName = false
     invite = code
     const reply = await send('pair', { paired: config(1 - slot)?.peer })
     if (reply.device === config(1 - slot)?.peer || reply.device === settings().self)
       throw Error('This device is already paired.')
     await host('lanRemember', { invite })
     checkDevice(reply)
+    await store.syncPrefs()
     contact()
     changed()
     next = 0
@@ -616,12 +648,18 @@ function createSession(slot) {
     }
     if (cfg.peer) {
       host('lanName').then(value => { name = value }).catch(() => {})
-      if (cfg.auto && !cfg.disconnected) reconnect()
+      if (cfg.auto !== false && !cfg.disconnected) reconnect()
       else { cfg.disconnected = true; phase('disconnected') }
     }
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) next = 0
+      if (!document.hidden) resume()
     })
+    function resume() {
+      if (!cfg.peer || cfg.disconnected) return
+      next = lastHello = 0
+      maintain()
+    }
+    window.addEventListener('online', resume)
     setInterval(maintain, 500)
   }
 

@@ -8,7 +8,7 @@ let session = sessions[0]
 const paired = () => sessions.filter(s => s.files.settings()?.peer)
 const settings = () => session.files.settings()
 const byPath = path => session.files.byPath(path)
-const priorities = ['conflict', 'offline', 'disconnected', 'retrying', 'paused', 'pending', 'syncing', 'done', 'online']
+const priorities = ['conflict', 'syncing', 'pending', 'done', 'online', 'paused', 'retrying', 'offline', 'disconnected']
 function linked(path) {
   return paired().filter(s => s.files.byPath(path)).sort((a, b) =>
     priorities.indexOf(status(a.files.byPath(path), a)) - priorities.indexOf(status(b.files.byPath(path), b)))
@@ -19,9 +19,8 @@ function deviceStatus(s) {
   return status(null, s)
 }
 function switchTo(s) {
-  session = s
   hide()
-  wifi()
+  wifi(s)
 }
 
 const speedNames = { standard: 'Standard', continuous: 'Continuous', stroke: 'Per stroke' }
@@ -91,12 +90,15 @@ function refresh() {
   const pages = linked(store.path)
   const attention = devices.some(s => deviceStatus(s) === 'conflict')
   const first = pages[0]
-  const active = first ? status(first.files.byPath(store.path), first) : status(null)
-  const overall = attention ? 'conflict' : first ? active :
+  const active = first ? status(first.files.byPath(store.path), first) : 'conflict'
+  // Connectivity is independent of the current page's sharing scope.
+  const online = devices.filter(s => s.state.phase === 'online')
+  const overall = attention ? 'conflict' : online.length ? 'online' :
     devices.map(deviceStatus).sort((a,b) => priorities.indexOf(a) - priorities.indexOf(b))[0] || status(null)
   const wifiButton = $('wifi')
   paint(wifiButton, overall)
-  wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[overall]
+  wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[overall] +
+    (devices.length > 1 ? ' (' + online.length + '/' + devices.length + ')' : '')
   wifiButton.setAttribute('aria-label', wifiButton.dataset.tip)
   badge.hidden = !first && !attention
   const currentScope = activeScope(current)
@@ -104,10 +106,10 @@ function refresh() {
     const scope = first && activeScope(first.files.byPath(store.path), first)
     const suffix = !scope ? '' : pages.length > 1 ? ' · 2 devices' : scope.kind === 'notebook' ?
       ' · Notebook' : scope.kind === 'folder' ? ' · Folder' : ' · Page'
-    const affected = pages.filter(s => status(s.files.byPath(store.path), s) === overall)
-    const caption = pages.length > 1 && affected.length === 1 && overall !== 'done'
-      ? labels[overall] + ' · ' + affected[0].files.settings().name : labels[overall] + suffix
-    paint(badge, overall, caption)
+    const matching = pages.filter(s => status(s.files.byPath(store.path), s) === active)
+    const caption = devices.length > 1 && matching.length === 1
+      ? labels[active] + ' · ' + first.files.settings().name : labels[active] + suffix
+    paint(badge, active, caption)
     badge.dataset.tip = devices.filter(s => s.files.byPath(store.path) || deviceStatus(s) === 'conflict')
       .map(s => s.files.settings().name + ' · ' + labels[status(s.files.byPath(store.path), s)]).join(' / ')
   }
@@ -129,7 +131,7 @@ function refresh() {
     pairing = null
     const connected = session
     toast('Connected to ' + cfg.name, 'Share a page', () => { session = connected; scope() })
-    wifi()
+    wifi(session)
   }
 }
 function action(box, title, symbol, perform, hint = '') {
@@ -219,9 +221,12 @@ function fill(card) {
   const settingsButton = action(card, 'Sync settings', 'Settings', preferences, speedNames[mode])
   settingsButton.lastChild.prepend(icon(speedIcons[mode], 14))
 }
-export function wifi() {
+export function wifi(target) {
   if (!options) return
   if (openCard?.isConnected) return hide()
+  session = target || paired().find(s => deviceStatus(s) === 'conflict') ||
+    linked(store.path).find(s => s.state.phase === 'online') ||
+    paired().find(s => s.state.phase === 'online') || paired()[0] || session
   popup($('wifi'), pop => {
     openCard = el('div', 'wifiCard')
     pop.append(openCard)
@@ -296,7 +301,7 @@ async function connect(scan) {
     if (!field.value.trim()) throw Error('Enter an invitation.')
     await session.pair(field.value.trim())
     if (settings().peer) toast('Connected to ' + settings().name)
-    setTimeout(() => { if (!d.open && !openCard?.isConnected) wifi() }, 120)
+    setTimeout(() => { if (!d.open && !openCard?.isConnected) wifi(target) }, 120)
   })
   if (!scan) return field.focus()
   try {
@@ -506,8 +511,7 @@ function preferences() {
 export function setupWifi(api) {
   options = api
   badge = button($('status'), 'Sync status', null, () => {
-    session = paired().find(s => deviceStatus(s) === 'conflict') || linked(store.path)[0] || session
-    wifi()
+    wifi(linked(store.path)[0])
   })
   badge.id = 'syncStatus'
   $('saveState').after(badge)
