@@ -165,12 +165,12 @@ export async function load(id) {
   // the status badge for a newly selected tab.
   window.dispatchEvent(new Event('wifiState'))
 }
-export function relocate(from, to, folder, remote = false) {
+export function relocate(from, to, folder, remote = false, privateMove = false) {
   function change(id) {
     return (folder ? id.startsWith(from + '/') : id === from) ? to + id.slice(from.length) : id
   }
   path = change(path)
-  window.dispatchEvent(new CustomEvent("notebookMove", { detail: { from, to, folder, remote } }))
+  window.dispatchEvent(new CustomEvent("notebookMove", { detail: { from, to, folder, remote, privateMove } }))
   prefs.current = path
   for (let key of ['tabs', 'stars']) prefs[key] = prefs[key].map(change)
   for (const key of ['positions', 'horizontal'])

@@ -98,7 +98,7 @@ function createFiles(slot) {
     })
     window.addEventListener('notebookMove', ({ detail }) => {
       const { from, to, folder, remote } = detail
-      if (folder && remote !== slot + 1 && cfg.peer) {
+      if (folder && !detail.privateMove && remote !== slot + 1 && cfg.peer) {
         const shared = cfg.links.some(l => l.keep && under(l.path, from)) ||
           cfg.rules.some(r => r.keep && (r.root === from || under(from, r.root))) ||
           cfg.peerFolders.includes(from)
@@ -200,7 +200,7 @@ function createFiles(slot) {
     safePath(from)
     safePath(to)
     const cfg = settings()
-    if (store.parent(from) !== store.parent(to) || !store.library.folders.includes(from) ||
+    if (under(to, from) || !store.library.folders.includes(from) ||
         store.library.folders.some(f => f !== from && samePath(f, to))) return
     const pages = store.library.pages.filter(p => under(p, from))
     const known = new Set(cfg.peerFolders)
@@ -218,6 +218,7 @@ function createFiles(slot) {
       await store.flush()
       if (writing(store.path)) throw retry
     }
+    await ensureFolder(store.parent(to))
     try {
       await host('move', { path: from, to, folder: true })
     } catch {

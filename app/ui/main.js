@@ -24,6 +24,7 @@ import {
   step,
   selection,
   removeSelection,
+  centerSelection,
   choose,
   finish,
   busy,
@@ -34,7 +35,7 @@ import { exportDialog, exportPage } from './pdf.js'
 import { example } from './sample.js'
 import { renderTree, bindPress } from './tree.js'
 import { wifi, setupWifi, pageSync } from './wifi.js'
-import { mapped, uniquePath, sharedScope } from './links.js'
+import { mapped, uniquePath, sharedScope, under, samePath, safePath } from './links.js'
 import { settled, devices, fileTask, changed as syncChanged } from './syncFiles.js'
 import { copySelection, pasteSelection } from './clipboard.js'
 
@@ -90,7 +91,7 @@ function reveal(id) {
 }
 let nextFolder
 function tree(draft) {
-  renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, tree }, draft)
+  renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, moveMenu, moveEntry, tree }, draft)
 }
 function renderNav() {
   tree()
@@ -215,24 +216,49 @@ async function createEntry(id, folder) {
   }
 }
 
-// Prompt before any change of path is visible to the sync loop.
-function movePage(id, to) {
-  const affected = devices().filter(cfg => {
-    const link = cfg.links.find(l => l.path === id)
-    const scope = sharedScope(cfg, id) || link?.remoteScope
-    return cfg.peer && scope?.kind === 'folder' && !sharedScope(cfg, to) &&
-      !(scope.root && to.startsWith(scope.root + '/'))
-  })
-  if (!affected.length) return move(id, to)
-  const recipients = devices().filter(c => affected.includes(c) || c.links.some(l => l.path === id) ||
-    c.future.some(e => !e.folder && e.path === id) || sharedScope(c, to))
+function moveMenu(row, id, folder, pos) {
+  const targets = ['', ...library.folders].filter(dir => !folder || (dir !== id && !under(dir, id)))
+  menu(row, targets.map(dir => [
+    dir || 'WhyNote', () => moveEntry(id, dir, folder), 'Folder', dir === parent(id),
+  ]), pos)
+}
+
+async function moveEntry(id, dir, folder) {
+  if (dir === parent(id) || (folder && (dir === id || under(dir, id)))) return
+  const to = join(dir, title(id))
+  const list = folder ? library.folders : library.pages
+  if (list.some(p => samePath(p, to))) return toast('That name is already in use here.')
+  try {
+    safePath(to)
+    if (folder) for (const child of [...library.pages, ...library.folders])
+      if (under(child, id)) safePath(mapped(child, id, to, true))
+    const affected = devices().some(cfg => {
+      if (!cfg.peer || sharedScope(cfg, to)) return false
+      const scope = sharedScope(cfg, id, folder)
+      if (scope?.kind === 'folder' && !cfg.rules.some(rule => folder && rule.root === id)) return true
+      return cfg.links.some(link => {
+        if (folder ? !under(link.path, id) : link.path !== id) return false
+        const remote = link.remoteScope
+        return remote?.kind === 'folder' && !(remote.root && (under(to, remote.root) ||
+          (folder && (remote.root === id || under(remote.root, id)))))
+      })
+    })
+    if (!affected) return await move(id, to, folder)
+    confirmMove(id, to, folder)
+  } catch (error) { toast(error.message) }
+}
+
+function confirmMove(id, to, folder) {
+  const includes = p => folder ? under(p, id) : p === id
+  const recipients = devices().filter(c => c.peer && (sharedScope(c, id, folder) || sharedScope(c, to) ||
+    c.links.some(l => includes(l.path)) || c.future.some(e => !e.folder && includes(e.path))))
   const { body, submit } = modal('Move outside the shared folder?')
   body.append(el('p', '', '“' + title(id) + '” is shared with ' + recipients.map(c => c.name).join(', ') +
     '. Stop syncing with all devices to keep future edits here. Other devices keep their copies.'))
   let localOnly = false
   const keep = submit('Keep syncing', async () => {
     stop.disabled = true
-    try { await move(id, to, false, localOnly) }
+    try { await move(id, to, folder, localOnly) }
     finally { stop.disabled = localOnly = false }
   })
   const stop = button(keep.parentElement, 'Stop syncing', null, () => {
@@ -248,11 +274,19 @@ async function move(id, to, folder = false, stop = false) {
   const apply = async () => {
     await host('move', { path: id, to, folder })
     if (stop) {
-      window.dispatchEvent(new CustomEvent('stopPage', { detail: { path: id, to } }))
+      if (folder) for (const cfg of devices()) {
+        cfg.rules = cfg.rules.filter(rule => rule.root !== id && !under(rule.root, id))
+        cfg.future = cfg.future.filter(e => !(e.folder && e.path === id) && !under(e.path, id))
+        cfg.folderMoves = cfg.folderMoves.filter(m => m.to !== id && !under(m.to, id))
+      }
+      for (const path of folder ? library.pages.filter(p => under(p, id)) : [id]) {
+        const detail = { path, to: mapped(path, id, to, folder) }
+        window.dispatchEvent(new CustomEvent('stopPage', { detail }))
+      }
     }
-    relocate(id, to, folder)
+    relocate(id, to, folder, false, stop)
   }
-  if (folder || $('inlineName')) await apply()
+  if ($('inlineName')) await apply()
   else await fileTask(apply)
   if (stop) await syncPrefs()
   await scan()
@@ -418,21 +452,7 @@ function pageMenu(b, id, pos) {
         isIPad || id !== path ? '' : 'F2',
       ],
       [prefs.stars.includes(id) ? 'Remove bookmark' : 'Bookmark', () => star(id), 'Bookmark'],
-      [
-        'Move to…',
-        () =>
-          menu(
-            b,
-            ['', ...library.folders].map((f) => [
-              f || 'WhyNote',
-              () => movePage(id, join(f, title(id))),
-              'Folder',
-              f === parent(id),
-            ]),
-            pos
-          ),
-        'FolderInput',
-      ],
+      ['Move to…', () => moveMenu(b, id, false, pos), 'FolderInput'],
       [syncLabel, () => pageSync(id), 'Wifi'],
       ['Save a copy', () => {
         if (id === path) finish()
@@ -639,6 +659,7 @@ window.onkeydown = (e) => {
   let fn
   if (e.ctrlKey || e.metaKey)
     fn = {
+      e: selection.size ? centerSelection : null,
       x: selection.size ? () => copySelection(true) : null,
       c: selection.size ? () => copySelection(false) : null,
       z: () => step(!e.shiftKey),
@@ -660,7 +681,7 @@ window.onkeydown = (e) => {
       h: 'mark',
       l: 'line',
     }[k]
-    fn = type ? () => choose(type) : { delete: removeSelection, backspace: isMac ? removeSelection : null, f2: () => rename(), f11: focus }[k]
+    fn = type ? () => choose(type) : { delete: removeSelection, backspace: selection.size ? removeSelection : null, f2: () => rename(), f11: focus }[k]
   }
   if (fn) {
     e.preventDefault()

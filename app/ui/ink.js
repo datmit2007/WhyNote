@@ -73,6 +73,7 @@ function pencilStroke(raw, strong, zoom, pair) {
     const p = raw[i]
     if (i >= 2 && i + 2 < raw.length) {
       const a = raw[i - 1], b = raw[i + 1]
+      // Drop a single lateral spike only on a continuous, straight run.
       if (cosine(a, p, b) <= 0 && distance(a, b) < 3 * unit &&
           cosine(raw[i - 2], a, b) >= 0.85 && cosine(a, b, raw[i + 2]) >= 0.85) continue
     }
@@ -102,6 +103,15 @@ function pencilStroke(raw, strong, zoom, pair) {
   const guide = points.map((p, i) => !i || i === n ? p : average(i, 3.5))
   const smoothPoints = points.map((p, i) => {
     if (!i || i === n) return p
+    // Detect a reversal on the scale of a small hook before the wider
+    // smoothing window can average both arms of the turn together.
+    let left = i - 1, right = i + 1
+    while (left > 0 && arc[i] - arc[left] < 1.6) left--
+    while (right < n && arc[right] - arc[i] < 1.6) right++
+    if (left <= i - 3 && right >= i + 3 &&
+        cosine(points[left], p, points[right]) < -0.35 &&
+        cosine(points[left], points[i - 1], p) > 0.72 &&
+        cosine(p, points[i + 1], points[right]) > 0.72) return p
     let l = i - 1, r = i + 1
     while (l > 0 && arc[i] - arc[l] < 6) l--
     while (r < n && arc[r] - arc[i] < 6) r++
