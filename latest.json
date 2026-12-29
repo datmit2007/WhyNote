@@ -1,6 +1,6 @@
 {
-  "version": "1.4",
-  "build": 20,
-  "macos": "0c88eb3cf3a407b281a5119bd03c82e9fd3ab8be371da56b448815ed9f6c2941",
-  "windows": "fc5d59845588f6e1464b88406fff965244faaadbeae2dc3097b3e104ac1ba596"
+  "version": "1.4.1",
+  "build": 21,
+  "macos": "ee54b1da14e5fd7f24c167fc6a3e4a2e8e28ad33da094cb5a8ec3d1aaa6af229",
+  "windows": "43db3b2afa1dc545161a01abc968f77fe3a8bc18a93e47d6d465464ff0161122"
 }
