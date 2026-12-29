@@ -152,6 +152,45 @@ module.exports = async ({ p, click, shot, errors }) => {
   })
   await sparks.waitFor({ state: 'detached' })
   assert.equal(await moving(), 5)
+  // Step the actual effect through the short arcs, full return and final wave.
+  // No moving border should light the perimeter of the settings panel.
+  const phases = await p.evaluate(async () => {
+    const { discharge } = await import('./lightning.js')
+    const panel = document.querySelector('.speedPanel')
+    const rail = panel.querySelector('.speedRail')
+    const raf = window.requestAnimationFrame
+    let next
+    try {
+      window.requestAnimationFrame = f => { next = f }
+      discharge(panel, rail)
+      const c = panel.querySelector('.speedFlash')
+      const ctx = c.getContext('2d')
+      const scan = ms => {
+        next(ms)
+        const { width, height } = c
+        const data = ctx.getImageData(0, 0, width, height).data
+        let min = width, max = -1, mass = 0, moment = 0
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] < 50) continue
+          const x = (i >> 2) % width, y = Math.floor((i >> 2) / width)
+          if (y < height * .12 || y > height * .88) throw Error('Flash outside rail')
+          mass += data[i]
+          moment += x * data[i]
+          min = Math.min(min, x)
+          max = Math.max(max, x)
+        }
+        return [min / width, max / width, moment / (width * mass)]
+      }
+      next(0)
+      const result = [scan(200), scan(535), scan(680), scan(3460)]
+      next(4200)
+      return c.isConnected ? [] : result
+    } finally { window.requestAnimationFrame = raf }
+  })
+  assert.equal(phases.length, 4)
+  // Follow the bright center, ignoring the occasional trailing spark.
+  assert.ok(phases[0][2] > .65 && phases[1][2] < .45)
+  for (const [left, right] of phases.slice(2)) assert.ok(left < .26 && right > .74)
   await click('.syncSpeed button:text-is("Per stroke")')
   assert.equal(await sparks.count(), 0)
   await p.waitForTimeout(2050)
