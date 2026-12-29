@@ -652,7 +652,7 @@ article:has(.themes) .choice {
 .syncDevices .syncAction span { white-space: nowrap; }
 
 .speedPanel { --bolt: var(--accent); margin: 6px 0 8px; padding-block: 2px 3px; position: relative; }
-.speedPanel canvas {
+.speedFlash {
   position: absolute; top: -6px; left: -6px; width: calc(100% + 12px); height: calc(100% + 12px);
   pointer-events: none;
 }
@@ -664,10 +664,13 @@ article:has(.themes) .choice {
 .speedTitle, .syncSpeed { display: flex; align-items: center; }
 .speedTitle { padding: 2px 8px 0; justify-content: space-between; font-size: 12px; }
 .speedTitle span { color: var(--muted); }
-.speedRail { height: 36px; margin: 0 calc(100% / 6); position: relative; }
+.speedRail {
+  height: 36px; margin: 0 calc(100% / 6); position: relative; cursor: pointer; touch-action: pan-y;
+}
+.speedRail::before { content: ''; position: absolute; inset: 0 -12px; }
 .speedRail input {
   position: absolute; inset: 0 -12px; width: calc(100% + 24px); height: 100%; margin: 0;
-  cursor: pointer; appearance: none; opacity: 0; padding: 0; touch-action: pan-y;
+  pointer-events: none; appearance: none; opacity: 0; padding: 0;
 }
 .speedRail input::-webkit-slider-thumb { appearance: none; width: 24px; height: 36px; }
 .speedLine {
@@ -702,36 +705,12 @@ article:has(.themes) .choice {
   display: block; font-size: 12px; line-height: 1.4; margin: 4px 8px; color: var(--muted);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .speedFlow { transition: width 185ms cubic-bezier(.2,.8,.28,1); }
-  .speedKnob { transition: left 185ms cubic-bezier(.2,.8,.28,1), background 180ms, box-shadow 220ms; }
-  .speedFlow i {
-    position: absolute; width: 100%; height: 2px; top: 2px;
-    animation: drift 1.75s linear infinite;
-  }
-  .speedFlow i::after {
-    content: ''; position: absolute; right: 0; height: 100%; width: 9px; border-radius: 2px;
-    background: linear-gradient(90deg, white 10%, #fffa 26%, transparent);
-  }
-  .speedFlow i::before {
-    content: ''; position: absolute; right: 6px; height: 3px; width: 3px; top: -.5px;
-    background: white; border-radius: 50%; box-shadow: 0 0 4px #fffa;
-  }
-  .speedFlow i:nth-child(2n) { top: 5px; }
-  .speedFlow i:nth-child(3n) { top: 4px; height: 1.5px; opacity: .75; }
-  .speedFlow i:nth-child(2) { animation-delay: -1.28s; }
-  .speedFlow i:nth-child(3) { animation-delay: -1.03s; }
-  .speedFlow i:nth-child(4) { animation-delay: -.48s; }
-  .speedFlow i:nth-child(5) { animation-delay: -.77s; }
-  .speedFlow i:nth-child(6) { animation-delay: -.25s; }
-  .speedFlow i:nth-child(7) { animation-delay: -.60s; }
-  [data-mode=standard] .speedFlow i, [data-mode=continuous] .speedFlow i:nth-child(n+5) { display: none; }
-  [data-mode=stroke] .speedFlow i { animation-duration: .91s; }
-  [data-mode=stroke] .speedFlow i::after { width: 14px; }
-  [data-mode=stroke] .speedFlow i::before { right: 11px; }
+  .speedRail:not(.dragging) .speedFlow { transition: width 165ms cubic-bezier(.2,.8,.28,1); }
+  .speedRail:not(.dragging) .speedKnob { transition: left 165ms cubic-bezier(.2,.8,.28,1), background 180ms, box-shadow 220ms; }
 }
-@keyframes drift {
-  from { transform: translateX(14%); }
-  to { transform: translateX(-100%); }
+.speedParticles { display: block; width: 100%; height: 100%; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .speedParticles { display: none; }
 }
 @media (pointer: coarse) {
   .speedRail { height: 44px; }

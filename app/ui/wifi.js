@@ -2,6 +2,7 @@ import { $, el, modal, toast, isIPad, isMac, host, button, icon, popup, hide } f
 import * as store from './store.js'
 import { changed, fileTask } from './syncFiles.js'
 import { under, sharedScope } from './links.js'
+import { particles, dragSpeed } from './speed.js'
 import { discharge } from './lightning.js'
 import { sessions, setup } from './peer.js'
 
@@ -165,18 +166,19 @@ function toggle(box, title, value, apply) {
 function fill(card) {
   const { state } = session
   const cfg = settings(), current = byPath(store.path)
-  // Keep a running discharge intact across background status updates.
-  const speed = card.querySelector('.speedPanel')
-  card.replaceChildren()
+  // Do not detach the active slider during a background status refresh.
+  // Detaching it would release pointer capture and reset its animation.
+  const speed = cfg.peer ? card.querySelector('.speedPanel') : null
+  for (const child of [...card.children]) if (child !== speed) child.remove()
   const header = el('div', 'syncHeading')
   header.append(el('b', '', 'Wi-Fi sync'), el('i'))
   button(header, 'Close', 'X', hide, 15)
-  card.append(header)
+  card.insertBefore(header, speed)
   const other = sessions[1 - session.slot]
   const otherCfg = other.files.settings()
   if (paired().length) {
     const list = el('div', 'syncDevices')
-    card.append(list)
+    card.insertBefore(list, speed)
     for (const s of paired()) {
       const c = s.files.settings()
       const row = action(list, c.name, symbols[deviceStatus(s)], () => switchTo(s), labels[deviceStatus(s)])
@@ -186,7 +188,7 @@ function fill(card) {
     }
     if (cfg.peer && !otherCfg.peer) action(list, isMac ? (session.client ? 'Add iPad' : 'Add Windows PC') :
       'Add device', 'Plus', () => switchTo(other))
-    card.append(el('hr'))
+    card.insertBefore(el('hr'), speed)
   }
   if (!cfg.peer) {
     const windows = isMac && session.client
@@ -199,8 +201,7 @@ function fill(card) {
     if (isMac && !otherCfg.peer) action(card, windows ? 'Pair with iPad' : 'Pair with Windows',
       windows ? 'Tablet' : 'Monitor', () => switchTo(other))
   } else {
-    if (speed) card.append(speed)
-    else speedControl(card)
+    if (!speed) speedControl(card)
     card.append(el('hr'))
     if (cfg.incomingNotebook && !cfg.rules.some(r => !r.root))
       card.append(el('small', '', cfg.returnNew === false ? 'New pages stay on this device.' :
@@ -503,7 +504,7 @@ function speedControl(parent) {
   const track = el('div', 'speedLine')
   const flow = el('div', 'speedFlow')
   track.setAttribute('aria-hidden', 'true')
-  for (let i = 0; i < 7; i++) flow.append(el('i'))
+  particles(flow)
   track.append(flow)
   rail.append(track, thumb, slider)
   const labels = el('div', 'syncSpeed')
@@ -515,27 +516,38 @@ function speedControl(parent) {
     b.prepend(icon(speedIcons[mode], 14))
     return b
   })
-  function apply(i) {
-    // Tapping Per stroke again replays the effect without sending another speed change.
-    if (modes[i] === 'stroke' && owner.syncSpeed() === 'stroke') return discharge(panel, rail)
-    owner.setSpeed(modes[i])
-    panel.reflect()
-  }
-  slider.oninput = () => apply(slider.valueAsNumber)
-  panel.reflect = () => {
-    const mode = owner.syncSpeed(), i = modes.indexOf(mode)
+  function display(i, fraction) {
+    const mode = modes[i]
+    panel.style.setProperty('--speed', fraction * 100 + '%')
     if (panel.dataset.mode === mode) return
-    const charge = panel.dataset.mode && mode === 'stroke'
     panel.dataset.mode = mode
-    panel.style.setProperty('--speed', i * 50 + '%')
     slider.value = String(i)
     slider.setAttribute('aria-valuetext', speedNames[mode])
     current.textContent = speedNames[mode]
     hint.textContent = hints[i]
     buttons.forEach((b, index) => b.setAttribute('aria-pressed', String(i === index)))
-    if (charge) discharge(panel, rail)
-    else panel.querySelector('canvas')?.remove()
   }
+  let committed
+  panel.reflect = () => {
+    if (rail.classList.contains('dragging')) return
+    const mode = owner.syncSpeed(), i = modes.indexOf(mode)
+    display(i, i / 2)
+    if (mode === committed) return
+    if (committed && mode === 'stroke') discharge(panel, rail)
+    else panel.querySelector('.speedFlash')?.remove()
+    committed = mode
+  }
+  function apply(i) {
+    const replay = modes[i] === 'stroke' && owner.syncSpeed() === 'stroke'
+    owner.setSpeed(modes[i])
+    panel.reflect()
+    if (replay) discharge(panel, rail)
+  }
+  slider.oninput = () => apply(slider.valueAsNumber)
+  dragSpeed(rail, slider, thumb, (index, fraction) => {
+    panel.querySelector('.speedFlash')?.remove()
+    display(index, fraction)
+  }, apply, panel.reflect)
   panel.reflect()
 }
 function preferences() {

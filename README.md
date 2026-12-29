@@ -1,6 +1,6 @@
 # WhyNote 1.3 · Windows, Mac and iPad
 
-**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 18
+**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 19
 
 Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNote.exe**. Windows requires .NET Framework 4.8 and WebView2.
 
@@ -9,6 +9,11 @@ Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNot
 **Mac** — On Apple silicon with macOS 15 or later, use the locally built app in `~/Applications`. To build it from source with Xcode installed, run `bash macos/build.sh` and copy `macos/.build/WhyNote.app` to that folder. This personal build uses local signing. Notes, exports, recently deleted items and settings are under `~/Library/Application Support/WhyNote`. Use Command in place of Ctrl for keyboard shortcuts.
 
 **iPad** — Open `ipad/WhyNote.xcodeproj` on a Mac, choose your signing team and iPad, and run the WhyNote scheme. Use the same signing team and bundle ID to update in place. Development builds need to be signed again when their provisioning profile expires.
+
+## Build 19
+
+- Drag the Wi-Fi speed knob freely. It eases toward nearby stops and applies the selected speed when you release it.
+- The white particles keep moving in **Continuous** and **Per stroke** while the panel is open, even after the lightning ends. Reduce Motion disables both effects.
 
 ## Build 18
 

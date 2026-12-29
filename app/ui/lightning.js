@@ -1,5 +1,4 @@
-// A short discharge confined to the speed control. The steady particle flow
-// is CSS-only, so there is no canvas or frame loop when the charge settles.
+// A short discharge confined to the speed control, separate from the particle stream.
 const clamp = x => Math.max(0, Math.min(1, x))
 const random = () => Math.random() * 2 - 1
 
@@ -38,10 +37,11 @@ function filament(start, end, y, side) {
 }
 
 export function discharge(panel, rail) {
-  panel.querySelector('canvas')?.remove()
+  panel.querySelector('.speedFlash')?.remove()
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   if (reduce.matches) return
   const canvas = document.createElement('canvas')
+  canvas.className = 'speedFlash'
   canvas.setAttribute('aria-hidden', 'true')
   const ctx = canvas.getContext('2d')
   if (!ctx) return

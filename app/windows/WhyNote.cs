@@ -14,7 +14,7 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 [assembly: AssemblyTitle("WhyNote")]
 [assembly: AssemblyProduct("WhyNote")]
 [assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.18")]
+[assembly: AssemblyFileVersion("1.3.0.19")]
 [assembly: AssemblyInformationalVersion("1.3")]
 
 static class Program {

@@ -68,11 +68,37 @@ module.exports = async ({ p, click, shot, errors }) => {
   await action('Resume sync')
   assert.deepEqual(await flags(), [false,false])
   const slider = p.locator('.speedRail input')
-  const track = await slider.boundingBox()
-  await p.mouse.move(track.x + 12, track.y + track.height / 2)
+  const rail = p.locator('.speedRail')
+  const knob = p.locator('.speedKnob')
+  const track = await rail.boundingBox()
+  const move = fraction => p.mouse.move(track.x + track.width * fraction, track.y + track.height / 2)
+  const position = async () => {
+    const rect = await knob.boundingBox()
+    return (rect.x + rect.width / 2 - track.x) / track.width
+  }
+  const speedChanges = () => p.evaluate(async () =>
+    (await import('./peer.js')).sessions[1].files.settings().speed?.clock || 0)
+  const before = await speedChanges()
+  await move(0)
   await p.mouse.down()
-  await p.mouse.move(track.x + track.width - 12, track.y + track.height / 2, {steps:12})
+  await move(.13)
+  assert.ok(Math.abs(await position() - .13) < .015)
+  await move(.48)
+  assert.ok(Math.abs(await position() - .5) < .012)
+  // A peer update must not interrupt this drag or send an intermediate mode.
+  await p.evaluate(async () => {
+    const peer = (await import('./peer.js')).sessions[0]
+    peer.state.phase = 'retrying'
+    window.dispatchEvent(new Event('wifiState'))
+  })
+  await move(.68)
+  assert.ok(Math.abs(await position() - .68) < .015)
+  assert.equal(await speedChanges(), before)
+  await move(.89)
   await p.mouse.up()
+  await p.waitForTimeout(225)
+  assert.ok(Math.abs(await position() - 1) < .01)
+  assert.equal(await speedChanges(), before + 1)
   assert.equal(await slider.inputValue(), '2')
   await click('.syncSpeed button:text-is("Standard")')
   await slider.focus()
@@ -82,15 +108,25 @@ module.exports = async ({ p, click, shot, errors }) => {
   assert.equal(await slider.inputValue(), '2')
   await shot(kind + 'Speed', '#popup')
   const flow = p.locator('.speedFlow')
-  const sparks = p.locator('.speedPanel canvas')
+  const sparks = p.locator('.speedFlash')
   assert.equal(await sparks.count(), 1)
   assert.equal(await sparks.evaluate(c => getComputedStyle(c).pointerEvents), 'none')
-  const duration = () => flow.locator('i').first().evaluate(i => i.getAnimations()[0].effect.getTiming().duration)
-  const fast = await duration()
+  const moving = () => flow.locator('canvas').evaluate(async canvas => {
+    const snapshots = new Set()
+    for (let i = 0; i < 5; i++) {
+      await new Promise(r => setTimeout(r, 130))
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      const signature = pixels.reduce((sum, v, i) => sum + v * (i + 1), 0)
+      if (signature) snapshots.add(signature)
+    }
+    return snapshots.size
+  })
+  await sparks.waitFor({ state: 'detached' })
+  assert.equal(await moving(), 5)
   await click('.syncSpeed button:text-is("Continuous")')
   assert.equal(await sparks.count(), 0)
-  assert.ok(await duration() > fast)
-  await p.waitForTimeout(250)
+  await p.waitForTimeout(2050)
+  assert.equal(await moving(), 5)
   const [width, height, visible] = await flow.evaluate(el => [
     el.offsetWidth, el.offsetHeight, el.parentNode.offsetWidth,
   ])
@@ -104,7 +140,7 @@ module.exports = async ({ p, click, shot, errors }) => {
   await click('.syncSpeed button:text-is("Per stroke")')
   assert.equal(await slider.inputValue(), '2')
   assert.equal(await sparks.count(), 0)
-  assert.equal(await flow.evaluate(el => el.getAnimations({subtree:true}).length), 0)
+  assert.ok(await flow.locator('canvas').isHidden())
   await p.emulateMedia({ reducedMotion: 'no-preference' })
   for (const theme of ['Typewriter','Crimson','Lavender','Default']) {
     await p.evaluate(({theme,kind}) => {
@@ -118,6 +154,7 @@ module.exports = async ({ p, click, shot, errors }) => {
     await shot(kind + theme, '.speedPanel')
   }
   await sparks.waitFor({ state: 'detached' })
+  assert.equal(await moving(), 5)
   await action('Sync settings')
   await shot(kind + 'Preferences', '#dialog')
   await p.keyboard.press('Escape')
