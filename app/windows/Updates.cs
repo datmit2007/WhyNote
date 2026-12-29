@@ -42,6 +42,8 @@ sealed class Updates {
     }
     static byte[] Fetch(string file,string token,int limit){
         if(String.IsNullOrEmpty(token) || !Regex.IsMatch(token,@"\A[A-Za-z0-9_]+\z"))throw new IOException("Check repository access.");
+        // Older .NET Framework installs can default to pre-TLS 1.2 protocols.
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         var req=(HttpWebRequest)WebRequest.Create(Endpoint+file+"?ref=desktop-updates");
         req.AllowAutoRedirect=false;req.UserAgent="WhyNote-Desktop";req.Accept="application/vnd.github.raw+json";
         req.Headers[HttpRequestHeader.Authorization]="Bearer "+token;

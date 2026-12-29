@@ -13,12 +13,14 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-// One paired Windows library. Keep credentials out of Notes and the WebView preferences.
+// Independent listeners for each paired device. Keep credentials out of Notes and the WebView preferences.
 sealed class LanServer : IDisposable {
     const int Limit = 16 * 1024 * 1024;
     readonly TcpListener listener;
-    static readonly string DeviceFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app", "paired.dat");
-    public static void Forget() { File.Delete(DeviceFile); }
+    static string PairFile(int slot) {
+        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app", slot == 1 ? "paired-2.dat" : "paired.dat");
+    }
+    public static void Forget(int slot = 0) { File.Delete(PairFile(slot)); }
     public bool Available {
         get { return !stopped && Addresses().Contains(((IPEndPoint)listener.LocalEndpoint).Address); }
     }
@@ -47,7 +49,8 @@ sealed class LanServer : IDisposable {
             .Select(u => u.Address).Where(Private).ToArray();
     }
 
-    public LanServer(Action<string,string> onRequest, bool restore, string reverse) {
+    public LanServer(Action<string,string> onRequest, bool restore, string reverse, int slot = 0) {
+        var DeviceFile = PairFile(slot);
         dispatch = onRequest;
         var address = Addresses().FirstOrDefault();
         if (address == null) throw new IOException("Connect to private Wi-Fi or Ethernet first.");

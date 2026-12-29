@@ -26,6 +26,15 @@ final class NotebookTests: XCTestCase {
                                          "assets": [img: pixels.base64EncodedString()]])
     }
 
+    func testFirstPreferencesAreKeptWhenAddingAnotherDevice() throws {
+        _ = try library.perform("prefs", ["settings": ["wifi": ["peer": "first"]]])
+        _ = try library.perform("prefs", ["settings": ["wifi": ["peer": "first", "other": ["peer": "second"]]]])
+        _ = try library.perform("prefs", ["settings": ["wifi": ["peer": "new"]]])
+        let file = root.appendingPathComponent("Preferences/workspace-before-1.3.json")
+        let backup = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? JSONMap
+        XCTAssertEqual(backup?["wifi"] as? [String: String], ["peer": "first"])
+    }
+
     func testPortableArchiveAndReopenAfterMovingFolder() throws {
         try create()
         let id = "Notebook/Example"

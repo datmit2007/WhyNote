@@ -14,10 +14,26 @@ export function palmContact(width, height, recentPen, initial = 0) {
   return initial > 4 && span >= (recentPen ? 96 : 112) && span >= initial * 2
 }
 
+// Carry only the component along the new flick. Never pull an axis-locked
+// swipe sideways or make the next flick fight outgoing momentum.
+export function flickVelocity(x, y, prior, duration) {
+  const speed = Math.hypot(x, y)
+  if (speed < 0.12) return { x: 0, y: 0 }
+  let extra = 0
+  if (prior && duration < 290 && speed >= 0.35) {
+    const along = (prior.x * x + prior.y * y) / speed
+    if (along > 0.85 * Math.hypot(prior.x, prior.y))
+      extra = Math.min(1.75 * speed, along * Math.exp(-duration / 420))
+  }
+  const gain = Math.min(6.8, Math.min(speed, 3.5) + extra) / speed
+  return { x: x * gain, y: y * gain }
+}
+
 // Only the iPad editor owns finger gestures. Keep the Pencil on the regular ink path.
 export function touchNavigation(canvas, view, api) {
   const fingers = new Map()
   const sheet = view.querySelector('#bounds')
+  let momentum
   let penTime = -Infinity
   let start, drag, lastTap, preview, frame, moved, tapped, history, returnScale
   const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
@@ -59,7 +75,7 @@ export function touchNavigation(canvas, view, api) {
 
   function stop(commit = true) {
     cancelAnimationFrame(frame)
-    frame = null
+    frame = momentum = null
     if (!preview) return
     const target = preview
     preview = null
@@ -98,24 +114,26 @@ export function touchNavigation(canvas, view, api) {
     const dt = p.time - first.time
     let vx = start.axis === 'y' ? 0 : (first.x - p.x) / dt
     let vy = start.axis === 'x' ? 0 : (first.y - p.y) / dt
-    const speed = Math.hypot(vx, vy)
-    if (speed < 0.12) return
-    const limit = Math.min(1, 3.5 / speed)
-    vx *= limit
-    vy *= limit
+    const initial = flickVelocity(vx, vy, start.carry, p.time - start.time)
+    if (!initial.x && !initial.y) return
+    vx = initial.x
+    vy = initial.y
+    const tau = 360
     let { left, top } = pan(p)
     let last = performance.now()
+    momentum = { ...initial, time: last }
     // Integrate exponential decay in milliseconds, independent of refresh rate.
     function glide(now) {
       const elapsed = Math.max(0, now - last)
       last = now
-      const decay = Math.exp(-elapsed / 285)
-      left = Math.max(0, left + vx * 285 * (1 - decay))
-      top = Math.max(0, top + vy * 285 * (1 - decay))
+      const decay = Math.exp(-elapsed / tau)
+      left = Math.max(0, left + vx * tau * (1 - decay))
+      top = Math.max(0, top + vy * tau * (1 - decay))
       vx = left ? vx * decay : 0
       vy = top ? vy * decay : 0
       api.panTo(left, top)
-      frame = Math.hypot(vx, vy) > 0.025 ? requestAnimationFrame(glide) : null
+      momentum = Math.hypot(vx, vy) > 0.025 ? { x: vx, y: vy, time: now } : null
+      frame = momentum ? requestAnimationFrame(glide) : null
     }
     frame = requestAnimationFrame(glide)
   }
@@ -161,6 +179,7 @@ export function touchNavigation(canvas, view, api) {
     }
     if (e.type === 'pointerdown') {
       if (fingers.size >= 2 || (!drag && api.busy())) return
+      const carry = momentum && performance.now() - momentum.time < 90 ? momentum : null
       p.span = Math.max(e.width, e.height)
       stop()
       canvas.setPointerCapture(id)
@@ -175,6 +194,7 @@ export function touchNavigation(canvas, view, api) {
       }
       if (drag || !tapped) lastTap = null
       begin()
+      if (tapped && !drag) start.carry = carry
       return
     }
     if (!fingers.has(id)) return
@@ -194,6 +214,14 @@ export function touchNavigation(canvas, view, api) {
       moved = true
       lastTap = null
       if (drag) return drag.move(e)
+      const last = history.at(-1)
+      if (start.carry && (last.x - p.x) * start.carry.x + (last.y - p.y) * start.carry.y < 0)
+        start.carry = null
+      // Estimate release speed from the new direction after a reversal,
+      // even when an earlier sample in the 100 ms window was much faster.
+      const origin = history[0], dx = p.x - last.x, dy = p.y - last.y
+      if (Math.hypot(dx, dy) >= 2 && (last.x - origin.x) * dx + (last.y - origin.y) * dy < 0)
+        history = [last]
       history.push(p)
       while (history.length > 2 && p.time - history[0].time > 100) history.shift()
       if (!frame) frame = requestAnimationFrame(render)

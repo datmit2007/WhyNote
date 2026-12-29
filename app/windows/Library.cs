@@ -144,6 +144,8 @@ class Library {
             return new {pages,folders,settings,notes=Notes,exports=Exports};
         case "prefs":
             var bytes=Encoding.UTF8.GetBytes(Json().Serialize(m["settings"]));
+            var backup = Path.Combine(root,"app","workspace-before-1.3.json");
+            if(File.Exists(prefs) && !File.Exists(backup)) File.Copy(prefs,backup);
             Atomic(prefs,s=>s.Write(bytes,0,bytes.Length),File.Exists(prefs));return true;
         case "read":
             string p=PathFor(id);

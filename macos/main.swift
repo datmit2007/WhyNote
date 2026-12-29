@@ -177,6 +177,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             NSWorkspace.shared.open(op == "notes" ? notebook.notes : notebook.exports)
             reply(true,nil)
         case "lanName": reply(Host.current().localizedName ?? "Mac",nil)
+        case "lanExchange":
+            guard let code = args["invite"] as? String, let text = args["text"] as? String
+            else { reply(nil,"Missing invitation."); return }
+            do {
+                try LanExchange(invite:code,text:text,computer:args["computer"] as? String).run(reply)
+            } catch { reply(nil,error.localizedDescription) }
+        case "lanRemember":
+            background {
+                let update = args["invite"] as? String
+                let data = try Vault.value("WindowsPair",write:update?.data(using:.utf8),delete:update == "")
+                return data.flatMap { String(data:$0,encoding:.utf8) } ?? ""
+            }
+        case "lanCheckpoint":
+            guard let id = args["page"] as? String else { reply(nil,"Missing page."); return }
+            background { try LanExchange.checkpoint(id,write:args["text"] as? String,directory:notebook.notes.deletingLastPathComponent()) }
         case "lanStart": lan.start(restore:args["restore"] as? Bool == true,reverse:args["reverse"] as? String,reply:reply)
         case "lanStop","lanForget":
             lan.stop()

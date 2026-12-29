@@ -205,7 +205,7 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
             case "lanName":
                 replyHandler(UIDevice.current.name, nil)
             case "lanRemember":
-                background { try PairingKey.value(args["invite"] as? String) }
+                background { try PairingKey.value(args["invite"] as? String, second: args["slot"] as? Int == 1) }
             case "lanOffer":
                 tabletInvite?.cancel()
                 let offer = try TabletInvitation()

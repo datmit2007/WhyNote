@@ -116,6 +116,8 @@ async function test() {
     assert.equal(await p.locator('#zoom').innerText(), '100%')
     assert.equal(await p.locator('#canvas image').getAttribute('width'), '1014')
     assert.equal((await p.locator('#canvas image').boundingBox()).width, 1014)
+    if (process.env.WHYNOTE_DEVICES)
+      return await require('./devices.cjs')({ p, click, shot, errors })
     if (process.env.WHYNOTE_RELEASE)
       return await require('./release.cjs')({p, click, shot, wait, errors})
     if (process.env.WHYNOTE_NAV)

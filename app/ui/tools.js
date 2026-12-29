@@ -178,7 +178,7 @@ export function settings(start = 'Appearance') {
       }
       choice(
         area,
-        isIPad ? 'WhyNote 1.2 · iPad' : isMac ? 'WhyNote 1.2 · Mac' : 'WhyNote 1.2 · Windows',
+        isIPad ? 'WhyNote 1.3 · iPad' : isMac ? 'WhyNote 1.3 · Mac' : 'WhyNote 1.3 · Windows',
         'Stored locally. Each .wnote includes the ink and images for one page.'
       )
     } else {

@@ -1,8 +1,28 @@
-import { $, el, modal, toast, isIPad, host, button, icon, popup, hide, segments } from './ui.js'
+import { $, el, modal, toast, isIPad, isMac, host, button, icon, popup, hide, segments } from './ui.js'
 import * as store from './store.js'
-import { settings, byPath, changed, fileTask, sharePage, byID } from './syncFiles.js'
+import { changed, fileTask } from './syncFiles.js'
 import { under, sharedScope } from './links.js'
-import { setSpeed, syncSpeed, setup, pair, cancelPair, state, paused, now, skip, resolve, disconnect, reconnect } from './peer.js'
+import { sessions, setup } from './peer.js'
+
+let session = sessions[0]
+const paired = () => sessions.filter(s => s.files.settings()?.peer)
+const settings = () => session.files.settings()
+const byPath = path => session.files.byPath(path)
+const priorities = ['conflict', 'offline', 'disconnected', 'retrying', 'paused', 'pending', 'syncing', 'done', 'online']
+function linked(path) {
+  return paired().filter(s => s.files.byPath(path)).sort((a, b) =>
+    priorities.indexOf(status(a.files.byPath(path), a)) - priorities.indexOf(status(b.files.byPath(path), b)))
+}
+function deviceStatus(s) {
+  const cfg = s.files.settings()
+  if (s.state.issues.size || cfg.links.some(l => l.problem || l.remoteIssue)) return 'conflict'
+  return status(null, s)
+}
+function switchTo(s) {
+  session = s
+  hide()
+  wifi()
+}
 
 const speedNames = { standard: 'Standard', continuous: 'Continuous', stroke: 'Per stroke' }
 const speedIcons = { standard: 'Clock', continuous: 'Refresh', stroke: 'Zap' }
@@ -17,9 +37,9 @@ const symbols = {
   pending: 'Clock', conflict: 'Alert',
 }
 let options, badge, openCard, pairing, renderKey
-function activeScope(link) {
+function activeScope(link, s = session) {
   if (!link) return null
-  const local = sharedScope(settings(), link.path)
+  const local = sharedScope(s.files.settings(), link.path)
   if (local?.kind === 'notebook') return local
   if (link.remoteScope?.kind === 'notebook') return link.remoteScope
   return local || link.remoteScope || { kind: 'page' }
@@ -30,8 +50,10 @@ function scopeName(scope) {
   if (scope.kind === 'folder') return scope.root ? 'Folder · ' + scope.root : 'Folder'
   return 'This page'
 }
-function status(l) {
+function status(l, s = session) {
+  const { state, paused } = s
   if (l?.problem || l?.remoteIssue) return 'conflict'
+  if (s.files.settings().paused) return 'paused'
   if (state.phase !== 'online') return state.phase
   if (paused()) return 'paused'
   if (!l) return 'online'
@@ -48,11 +70,12 @@ function paint(node, key, text = '') {
 }
 export function markPage(row) {
   if (!settings()) return
-  const l = byPath(row.dataset.note)
+  const first = linked(row.dataset.note)[0]
+  const l = first?.files.byPath(row.dataset.note)
   let mark = row.querySelector('.syncMark')
   if (!l) { mark?.remove(); return }
   if (!mark) { mark = el('i', 'syncMark'); row.append(mark) }
-  paint(mark, status(l))
+  paint(mark, status(l, first))
 }
 function age(time) {
   const minutes = Math.floor((Date.now() - time) / 60000)
@@ -60,38 +83,52 @@ function age(time) {
   return minutes < 60 ? minutes + ' min ago' : new Date(time).toLocaleString()
 }
 function refresh() {
+  const { state } = session
   const cfg = settings()
   const current = byPath(store.path)
   const key = status(current)
-  const attention = state.issues.size || cfg.links.some(l => l.problem || l.remoteIssue)
-  const overall = attention ? 'conflict' : status(null)
+  const devices = paired()
+  const pages = linked(store.path)
+  const attention = devices.some(s => deviceStatus(s) === 'conflict')
+  const first = pages[0]
+  const active = first ? status(first.files.byPath(store.path), first) : status(null)
+  const overall = attention ? 'conflict' : first ? active :
+    devices.map(deviceStatus).sort((a,b) => priorities.indexOf(a) - priorities.indexOf(b))[0] || status(null)
   const wifiButton = $('wifi')
   paint(wifiButton, overall)
-  wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[attention ? 'conflict' : key]
+  wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[overall]
   wifiButton.setAttribute('aria-label', wifiButton.dataset.tip)
-  badge.hidden = !current && !attention
+  badge.hidden = !first && !attention
   const currentScope = activeScope(current)
   if (!badge.hidden) {
-    const suffix = !currentScope ? '' : currentScope.kind === 'notebook' ? ' · Notebook' :
-      currentScope.kind === 'folder' ? ' · Folder' : ' · Page'
-    paint(badge, current ? key : 'conflict', labels[current ? key : 'conflict'] + suffix)
-    badge.dataset.tip = current ? scopeName(currentScope) : labels.conflict
+    const scope = first && activeScope(first.files.byPath(store.path), first)
+    const suffix = !scope ? '' : pages.length > 1 ? ' · 2 devices' : scope.kind === 'notebook' ?
+      ' · Notebook' : scope.kind === 'folder' ? ' · Folder' : ' · Page'
+    const affected = pages.filter(s => status(s.files.byPath(store.path), s) === overall)
+    const caption = pages.length > 1 && affected.length === 1 && overall !== 'done'
+      ? labels[overall] + ' · ' + affected[0].files.settings().name : labels[overall] + suffix
+    paint(badge, overall, caption)
+    badge.dataset.tip = devices.filter(s => s.files.byPath(store.path) || deviceStatus(s) === 'conflict')
+      .map(s => s.files.settings().name + ' · ' + labels[status(s.files.byPath(store.path), s)]).join(' / ')
   }
   for (const row of document.querySelectorAll('#tree .page')) markPage(row)
-  const stamp = JSON.stringify([state.phase, cfg.name, !!cfg.peer, cfg.disconnected, cfg.paused,
-    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, syncSpeed(), state.issues.size, !!attention])
+  const stamp = JSON.stringify([session.slot, devices.map(s => [s.files.settings().name, deviceStatus(s)]),
+    state.phase, cfg.name, !!cfg.peer, cfg.disconnected, cfg.paused,
+    state.remotePaused, state.reason, current?.key, store.path, cfg.links.length, cfg.rules, currentScope, session.syncSpeed(), state.issues.size, !!attention])
   if (openCard?.isConnected) {
     if (stamp !== renderKey) fill(openCard)
     const time = openCard.querySelector('.syncTime')
     if (time) time.textContent = current
-      ? labels[key] + (current.last ? ' · ' + age(current.last) : '')
+      ? (state.phase === 'online' && !session.paused() ? labels[key] : '') +
+        (current.last ? (state.phase === 'online' && !session.paused() ? ' · ' : 'Last sync · ') + age(current.last) : '')
       : cfg.links.length + ' linked ' + (cfg.links.length === 1 ? 'page' : 'pages')
   }
   renderKey = stamp
   if (pairing?.open && cfg.peer && state.phase === 'online') {
     pairing.close()
     pairing = null
-    toast('Connected to ' + cfg.name, 'Share a page', () => scope())
+    const connected = session
+    toast('Connected to ' + cfg.name, 'Share a page', () => { session = connected; scope() })
     wifi()
   }
 }
@@ -120,49 +157,65 @@ function toggle(box, title, value, apply) {
   return b
 }
 function fill(card) {
+  const { state } = session
   const cfg = settings(), current = byPath(store.path)
   card.replaceChildren()
   const header = el('div', 'syncHeading')
   header.append(el('b', '', 'Wi-Fi sync'), el('i'))
   button(header, 'Close', 'X', hide, 15)
   card.append(header)
+  const other = sessions[1 - session.slot]
+  const otherCfg = other.files.settings()
+  if (paired().length) {
+    const list = el('div', 'syncDevices')
+    card.append(list)
+    for (const s of paired()) {
+      const c = s.files.settings()
+      const row = action(list, c.name, symbols[deviceStatus(s)], () => switchTo(s), labels[deviceStatus(s)])
+      row.setAttribute('aria-pressed', String(s === session))
+      row.setAttribute('aria-label', c.name + ' · ' + labels[deviceStatus(s)])
+      row.title = c.name
+    }
+    if (cfg.peer && !otherCfg.peer) action(list, isMac ? (session.client ? 'Add iPad' : 'Add Windows PC') :
+      'Add device', 'Plus', () => switchTo(other))
+    card.append(el('hr'))
+  }
   if (!cfg.peer) {
-    card.append(el('small', '', 'Pair two devices on the same private Wi-Fi.'))
+    const windows = isMac && session.client
+    card.append(el('small', '', windows ? 'On Windows, choose Show QR code, then Copy invitation.' :
+      'Pair on the same private Wi-Fi. Choose what to share afterwards.'))
     if (isIPad) action(card, 'Scan QR code', 'Scan', () => connect(true))
-    action(card, 'Show QR code', 'Qr', showCode)
-    action(card, 'Enter invitation', 'Keyboard', () => connect(false))
+    if (!windows) action(card, 'Show QR code', 'Qr', showCode)
+    action(card, windows ? 'Enter Windows invitation' : isMac ? 'Enter iPad invitation' : 'Enter invitation',
+      'Keyboard', () => connect(false))
+    if (isMac && !otherCfg.peer) action(card, windows ? 'Pair with iPad' : 'Pair with Windows',
+      windows ? 'Tablet' : 'Monitor', () => switchTo(other))
   } else {
-    const details = el('div', 'syncDetails')
-    const peer = el('div')
-    const detail = state.phase !== 'online' ? labels[state.phase] :
-      cfg.paused ? 'Sync paused' : state.remotePaused ? 'Paused on ' + cfg.name : 'Connected'
-    peer.append(el('b', '', cfg.name), el('small', '', detail))
-    details.append(icon(isIPad ? 'Monitor' : 'Tablet', 21), peer)
-    card.append(details)
+    if (state.phase === 'online' && state.remotePaused) card.append(el('small', '', 'Paused on ' + cfg.name))
     if (state.issues.size) action(card, 'Review changes', 'Alert', review, String(state.issues.size))
     else if (cfg.links.some(l => l.remoteIssue)) card.append(el('small', '', 'Review changes on ' + cfg.name + '.'))
-    if (state.phase === 'offline' && state.reason)
+    if (state.phase === 'offline' && state.reason && state.reason.toLowerCase() !== 'offline')
       card.append(el('small', '', state.reason))
     if (state.phase === 'disconnected' && !cfg.disconnected)
       card.append(el('small', '', 'Reconnect on ' + cfg.name + ' to resume.'))
-    if (cfg.disconnected) action(card, 'Reconnect', 'Wifi', reconnect)
-    else if (!['online', 'disconnected'].includes(state.phase)) action(card, 'Retry connection', 'Refresh', reconnect)
-    card.append(el('hr'), el('small', 'syncCaption', current ? scopeName(activeScope(current)) : 'This page is not shared'),
+    if (cfg.disconnected) action(card, 'Reconnect', 'Wifi', session.reconnect)
+    else if (!cfg.paused && !['online', 'disconnected'].includes(state.phase)) action(card, 'Retry connection', 'Refresh', session.reconnect)
+    card.append(el('small', 'syncCaption', current ? scopeName(activeScope(current)) : 'This page is not shared'),
       el('small', 'syncTime'))
     if (!cfg.disconnected && state.phase !== 'disconnected') {
-      if (!paused()) {
+      if (!session.paused()) {
         action(card, current ? 'Sharing scope…' : 'Share…', 'FilePlus', () => scope())
-        if (cfg.links.length) action(card, 'Sync now', 'Refresh', () => { now(); hide() })
+        if (cfg.links.length && state.phase === 'online') action(card, 'Sync now', 'Refresh', () => { session.now(); hide() })
       }
       if (cfg.paused || !state.remotePaused) action(card, cfg.paused ? 'Resume sync' : 'Pause sync',
-        cfg.paused ? 'Play' : 'Pause', () => { cfg.paused = !cfg.paused; changed(); now() })
+        cfg.paused ? 'Play' : 'Pause', () => { cfg.paused = !cfg.paused; changed(); session.now() })
     }
     if (current) action(card, 'Stop syncing this page', 'Unlink', () => stopLink(current))
     if (cfg.links.length || cfg.rules.length) action(card, 'Manage sharing', 'FolderOpen', manage)
     card.append(el('hr'))
-    if (!cfg.disconnected) action(card, 'Disconnect device', 'Offline', () => disconnect())
+    if (!cfg.disconnected) action(card, 'Disconnect device', 'Offline', () => session.disconnect())
   }
-  const mode = syncSpeed()
+  const mode = session.syncSpeed()
   const settingsButton = action(card, 'Sync settings', 'Settings', preferences, speedNames[mode])
   settingsButton.lastChild.prepend(icon(speedIcons[mode], 14))
 }
@@ -190,7 +243,8 @@ async function displayQR(body, code) {
   field.setAttribute('aria-label', 'Private invitation')
   field.onclick = () => field.select()
   body.replaceChildren(el('p', '', isIPad ? 'On your computer, choose Enter invitation and paste this code within two minutes.' :
-    'On iPad, open Wi-Fi sync and scan this code. Keep the invitation private.'), image, field)
+    isMac ? 'On iPad, open Wi-Fi sync and scan this code.' :
+    'Scan on iPad or copy the private invitation and enter it on your Mac.'), image, field)
   action(body, 'Copy invitation', 'Copy', () => {
     field.select()
     if (document.execCommand('copy')) {
@@ -200,16 +254,17 @@ async function displayQR(body, code) {
   })
 }
 async function showCode() {
+  const target = session
   const { d, body } = modal('Pair a device')
   pairing = d
   body.append(el('p', '', 'Preparing invitation…'))
   window.whyNoteJoin = code => {
-    if (d.open && pairing === d) pair(code).catch(e => body.append(el('p', 'alert', e.message)))
+    if (d.open && pairing === d) session.pair(code).catch(e => body.append(el('p', 'alert', e.message)))
   }
-  d.onclose = () => { window.whyNoteJoin = null; pairing = null; cancelPair() }
+  d.onclose = () => { window.whyNoteJoin = null; pairing = null; target.cancelPair() }
   try {
-    const code = isIPad ? await host('lanOffer') : await pair()
-    if (!d.open || !pairing) return cancelPair()
+    const code = isIPad ? await host('lanOffer') : await session.pair()
+    if (!d.open || !pairing) return session.cancelPair()
     await displayQR(body, code)
     if (isIPad) {
       const timer = setTimeout(() => {
@@ -229,7 +284,8 @@ async function showCode() {
 async function connect(scan) {
   const { d, body, submit } = modal('Pair a device')
   const field = el('input')
-  d.onclose = () => { if (isIPad && !settings().peer) cancelPair() }
+  const target = session
+  d.onclose = () => { if (target.client && !target.files.settings().peer) target.cancelPair() }
   field.placeholder = 'Paste invitation'
   field.autocomplete = 'off'
   field.autocapitalize = 'none'
@@ -238,7 +294,7 @@ async function connect(scan) {
   body.append(el('p', '', 'Use the private invitation from your other device.'), field)
   const ok = submit('Connect', async () => {
     if (!field.value.trim()) throw Error('Enter an invitation.')
-    await pair(field.value.trim())
+    await session.pair(field.value.trim())
     if (settings().peer) toast('Connected to ' + settings().name)
     setTimeout(() => { if (!d.open && !openCard?.isConnected) wifi() }, 120)
   })
@@ -251,11 +307,27 @@ async function connect(scan) {
   } catch (e) { body.append(el('p', 'alert', e.message)) }
 }
 export function pageSync(id) {
-  if (id === store.path || !settings().peer) return wifi()
+  if (id === store.path || !paired().length) return wifi()
+  if (paired().length > 1) return chooseDevice(id, false)
+  session = paired()[0]
   const link = byPath(id)
   return link ? stopLink(link) : scope(null, id)
 }
-export function scope(folder = null, selected = store.path) {
+function chooseDevice(id, folder) {
+  const { body } = modal('Wi-Fi sync · ' + store.title(id))
+  for (const s of paired()) {
+    const link = !folder && s.files.byPath(id)
+    action(body, s.files.settings().name, symbols[deviceStatus(s)], () => {
+      session = s
+      if (link) stopLink(link)
+      else scope(folder ? id : null, folder ? store.path : id, true)
+    }, link ? 'Stop sync…' : 'Share…')
+  }
+}
+export function scope(folder = null, selected = store.path, chosen = false) {
+  if (folder && !chosen && paired().length > 1) return chooseDevice(folder, true)
+  if (!settings()?.peer && paired().length) session = paired()[0]
+  const { state } = session
   const cfg = settings(), dir = folder ?? store.parent(selected)
   if (!cfg?.peer) return wifi()
   const { body, submit } = modal('Share with ' + cfg.name)
@@ -316,7 +388,7 @@ export function scope(folder = null, selected = store.path) {
     state.selecting = true
     try {
       await fileTask(async () => {
-        for (const path of list) await sharePage(path, keep)
+        for (const path of list) await session.files.sharePage(path, keep)
       })
     } catch (e) {
       cfg.links = previous
@@ -331,20 +403,20 @@ export function scope(folder = null, selected = store.path) {
     }
     cfg.keep = keep
     changed()
-    now()
+    session.now()
     await store.syncPrefs()
     toast('Sharing ' + list.length + (list.length === 1 ? ' page' : ' pages'))
   })
   select(current || (folder ? 'folder' : 'page'))
 }
 function stopLink(l) {
-  const { body, submit } = modal('Stop syncing this page?')
+  const { body, submit } = modal('Stop syncing with ' + settings().name + '?')
   body.append(el('p', '', 'Both devices keep their copies of “' + store.title(l.path) + '”.'))
-  submit('Stop sync', () => skip(l))
+  submit('Stop sync', () => session.skip(l))
 }
 function manage() {
   const cfg = settings()
-  const { body } = modal('Manage sharing')
+  const { body } = modal('Sharing · ' + settings().name)
   const incoming = new Set(cfg.links.filter(l => l.remoteScope).map(l => scopeName(l.remoteScope)))
   if (incoming.size) body.append(el('small', 'caption', 'From ' + cfg.name + ' · ' + [...incoming].join(', ')))
   if (cfg.rules.length) body.append(el('small', 'caption', 'Auto-share new pages'))
@@ -355,7 +427,7 @@ function manage() {
     prompt.body.append(el('p', '', 'Both devices keep their files. Choose which pages should stay linked.'))
     function stop(all) {
       cfg.rules = cfg.rules.filter(r => r !== rule && !(all && under(r.root, rule.root)))
-      if (all) skip(list)
+      if (all) session.skip(list)
       else changed()
       manage()
     }
@@ -375,41 +447,42 @@ function manage() {
   }
 }
 function review() {
+  const { state } = session
   const { body } = modal('Review changes')
   for (const { peer, message } of state.issues.values()) {
     body.append(el('b', '', peer.name || peer.path), el('p', '', message))
     const choice = (title, value, symbol) => action(body, title, symbol, async () => {
-      await resolve(peer, value)
+      await session.resolve(peer, value)
       $('dialog').close()
     })
     if (message.startsWith('Name already')) choice('Keep both with different names', 'both', 'Copy')
-    else if (isIPad && byID(peer.id) && /Conflicting|common revision|Both devices/.test(message)) {
-      body.append(el('p', '', 'Keep a recovery copy on iPad, then choose the version for both devices.'))
-      choice('Use the iPad version', 'local', 'Tablet')
-      choice('Use the desktop version', 'other', 'Monitor')
+    else if (session.client && session.files.byID(peer.id) && /Conflicting|common revision|Both devices/.test(message)) {
+      body.append(el('p', '', 'Keep a recovery copy here, then choose the version for both devices.'))
+      choice('Use this version', 'local', isIPad ? 'Tablet' : 'Monitor')
+      choice('Use the version on ' + settings().name, 'other', 'Monitor')
     } else choice('Try again', 'retry', 'Refresh')
-    action(body, 'Leave unlinked', 'Unlink', () => { skip(peer); $('dialog').close() })
+    action(body, 'Leave unlinked', 'Unlink', () => { session.skip(peer); $('dialog').close() })
   }
 }
 function preferences() {
   const cfg = settings()
-  const { body } = modal('Sync settings')
+  const { body } = modal(cfg.peer ? 'Sync settings · ' + cfg.name : 'Sync settings')
   body.append(el('small', 'caption', 'Sync speed'))
   const hints = {
     standard: 'Groups edits to save battery.',
     continuous: 'Sends changes several times a second as you write.',
     stroke: 'Sends on pen lift. Best for teaching. Uses more battery.',
   }
-  const hint = el('p', 'speedHint', hints[syncSpeed()])
+  const hint = el('p', 'speedHint', hints[session.syncSpeed()])
   const speeds = segments(body, speedNames,
-    syncSpeed(), mode => { setSpeed(mode); hint.textContent = hints[mode] })
+    session.syncSpeed(), mode => { session.setSpeed(mode); hint.textContent = hints[mode] })
   Object.values(speedIcons).forEach((symbol, i) => speeds.children[i].prepend(icon(symbol, 16)))
   speeds.classList.add('syncSpeed')
   speeds.setAttribute('role', 'group')
   speeds.setAttribute('aria-label', 'Sync speed')
   body.append(hint)
   function reflect() {
-    const mode = syncSpeed()
+    const mode = session.syncSpeed()
     hint.textContent = hints[mode]
     for (const [i, key] of Object.keys(hints).entries()) {
       speeds.children[i].classList.toggle('sel', key === mode)
@@ -421,19 +494,25 @@ function preferences() {
   toggle(body, 'Reconnect when WhyNote opens', cfg.auto, value => { cfg.auto = value; changed() })
   toggle(body, 'Keep folder structure by default', cfg.keep, value => { cfg.keep = value; changed() })
   if (!cfg.peer) return
-  body.append(el('p', '', 'Paired with ' + cfg.name + '. To pair again from scratch, forget the pairing on both devices.'))
+  if (paired().length > 1) body.append(el('p', '', 'These settings apply to ' + cfg.name +
+    ' only. A shared page can still sync through another device.'))
+  else body.append(el('p', '', 'To pair with ' + cfg.name + ' again, forget the pairing on both devices.'))
   action(body, 'Forget device', 'Unlink', () => {
     const prompt = modal('Forget ' + cfg.name + '?')
     prompt.body.append(el('p', '', 'Stop all sharing and erase the pairing on this device. Both devices keep their local pages.'))
-    prompt.submit('Forget device', () => disconnect(true), true)
+    prompt.submit('Forget device', () => session.disconnect(true), true)
   })
 }
 export function setupWifi(api) {
   options = api
-  badge = button($('status'), 'Sync status', null, wifi)
+  badge = button($('status'), 'Sync status', null, () => {
+    session = paired().find(s => deviceStatus(s) === 'conflict') || linked(store.path)[0] || session
+    wifi()
+  })
   badge.id = 'syncStatus'
   $('saveState').after(badge)
   setup(options)
+  session = paired()[0] || sessions[0]
   window.addEventListener('wifiState', refresh)
   refresh()
 }

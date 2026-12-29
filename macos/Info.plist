@@ -4,12 +4,12 @@
 <key>CFBundleName</key><string>WhyNote</string>
 <key>CFBundleExecutable</key><string>WhyNote</string>
 <key>CFBundleIdentifier</key><string>io.github.datmit2007.WhyNote.mac</string>
-<key>CFBundleShortVersionString</key><string>1.2</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>1.3</string>
+<key>CFBundleVersion</key><string>15</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>WhyNote</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
-<key>NSLocalNetworkUsageDescription</key><string>Pair with your iPad and sync shared pages on your private Wi-Fi.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Pair with your other devices and sync shared pages on your private Wi-Fi.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDocumentTypes</key><array><dict>
 <key>CFBundleTypeExtensions</key><array><string>wnote</string></array>

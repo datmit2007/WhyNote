@@ -142,6 +142,11 @@ public final class Notebook {
                     "notes": "On My iPad / WhyNote / Notes", "exports": "On My iPad / WhyNote / Exports"] as JSONMap
         case "prefs":
             guard let settings = message["settings"] as? JSONMap else { throw NotebookError("Invalid preferences.") }
+            let backup = preferences.deletingLastPathComponent().appendingPathComponent("workspace-before-1.3.json")
+            if FileManager.default.fileExists(atPath: preferences.path),
+               !FileManager.default.fileExists(atPath: backup.path) {
+                try FileManager.default.copyItem(at: preferences, to: backup)
+            }
             try JSONSerialization.data(withJSONObject: settings).write(to: preferences, options: .atomic)
         case "folder":
             try files.createDirectory(at: location(id, folder: true), withIntermediateDirectories: false)

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export async function device(ipad = false) {
+export async function device(ipad = false, mac = false, restart = null) {
   const dir = mkdtempSync(join(tmpdir(), 'whynote-peers-'))
   const name = crypto.randomUUID()
   const pages = new Map(), folders = new Set(), history = new Map()
@@ -13,15 +13,15 @@ export async function device(ipad = false) {
   const window = new EventTarget()
   window.chrome = { webview: new EventTarget() }
   const env = globalThis[name] = {
-    ipad, window, document: new EventTarget(), pages, folders, history,
+    ipad, mac, targets: [], timers: [], window, document: new EventTarget(), pages, folders, history,
     time: Date.now(), alerts: [], target: null,
-    setInterval(fn) { env.tick = fn },
+    setInterval(fn) { env.timers.push(fn); env.tick ||= fn },
     setTimeout() {},
-    async request(text) {
+    async request(text, slot = 0) {
       const request = crypto.randomUUID()
       return new Promise(resolve => {
         requests.set(request, resolve)
-        window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: { event: 'lan', request, text } }))
+        window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: { event: 'lan', request, text, slot } }))
       })
     },
     async host(op, args = {}) {
@@ -29,7 +29,7 @@ export async function device(ipad = false) {
       switch (op) {
         case 'lanName': return ipad ? 'Tablet' : 'Desktop'
         case 'lanStart': return 'test'
-        case 'lanExchange': return env.target.request(args.text)
+        case 'lanExchange': return (env.targets[args.slot] || env.target).request(args.text)
         case 'lanReply': requests.get(args.request)(args.text); requests.delete(args.request); return
         case 'lanRemember': return 'test'
         case 'lanCheckpoint':
@@ -66,18 +66,25 @@ export async function device(ipad = false) {
     close() { rmSync(dir, { recursive: true, force: true }); delete globalThis[name] },
   }
   const preamble = "const env=globalThis['" + name + "'],{window,document,setInterval,setTimeout}=env,Date={now:()=>env.time}\n"
-  for (const file of ['sync', 'remoteUndo', 'identity', 'links', 'exchange', 'peer', 'syncFiles', 'store']) {
+  for (const file of ['sync', 'causal', 'remoteUndo', 'identity', 'links', 'exchange', 'peer', 'syncFiles', 'store']) {
     const code = readFileSync(new URL('../ui/' + file + '.js', import.meta.url), 'utf8')
     writeFileSync(join(dir, file + '.js'), (file === 'peer' ? preamble : preamble.replace(',Date={now:()=>env.time}', '')) + code)
   }
   writeFileSync(join(dir, 'ui.js'), preamble + `
-    export const host=env.host,isIPad=env.ipad,toast=text=>env.alerts.push(text)
+    export const host=env.host,isIPad=env.ipad,isMac=env.mac,toast=text=>env.alerts.push(text)
     const state={dataset:{},classList:{contains:()=>false,toggle(){}}}
     export const $=id=>id==='saveState'?state:null
   `)
   writeFileSync(join(dir, 'drawing.js'), preamble + 'export const busy=()=>env.busy,redrawRemote=()=>{}')
   for (const file of ['peer','syncFiles','store']) env[file] = await import(pathToFileURL(join(dir,file+'.js')))
+  if (restart) {
+    for (const [path, page] of restart.pages) pages.set(path, structuredClone(page))
+    for (const dir of restart.folders) folders.add(dir)
+    for (const [key, value] of restart.history) history.set(key, value)
+    Object.assign(env.store.prefs, structuredClone(restart.store.prefs))
+    await env.store.scan()
+  }
   env.peer.setup({ refresh() {}, blocked: () => false })
-  env.sync = async () => { env.time += 1600; await env.tick() }
+  env.sync = async (slot = 0) => { env.time += 1600; await env.timers[slot]() }
   return env
 }

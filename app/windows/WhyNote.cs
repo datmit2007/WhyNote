@@ -13,9 +13,9 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 
 [assembly: AssemblyTitle("WhyNote")]
 [assembly: AssemblyProduct("WhyNote")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.13")]
-[assembly: AssemblyInformationalVersion("1.2")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.15")]
+[assembly: AssemblyInformationalVersion("1.3")]
 
 static class Program {
     public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
@@ -43,7 +43,7 @@ static class Program {
 class Window:Form {
     readonly Library library=new Library(Program.Home);
     readonly SemaphoreSlim queue=new SemaphoreSlim(1,1);
-    LanServer sharing;
+    readonly LanServer[] sharing = new LanServer[2];
     readonly Updates updates=new Updates();
     WebView2 web;
     CoreWebView2 core;
@@ -163,7 +163,7 @@ class Window:Form {
         WindowState=FormWindowState.Maximized;
         Shown+=FitFrame;Resize+=FitFrame;LocationChanged+=FitFrame;
         Shown+=Init;
-        FormClosed+=(s,e)=>{if(sharing!=null)sharing.Dispose();};
+        FormClosed+=(s,e)=>{foreach(var listener in sharing)if(listener!=null)listener.Dispose();};
         FormClosing+=(s,e)=>{
             if(!ready||exiting||e.CloseReason==CloseReason.WindowsShutDown)return;
             e.Cancel=true;if(!closing){closing=true;core.PostWebMessageAsJson("{\"event\":\"flush\"}");}
@@ -256,6 +256,7 @@ class Window:Form {
         try{
             var m=await Task.Run(()=>Library.Json().Deserialize<Map>(raw));
             string op=(string)m["op"];id=m["seq"];object result=null;
+            int slot=m.ContainsKey("slot") && Convert.ToInt32(m["slot"])==1 ? 1 : 0;
             if(!locked&&!op.StartsWith("update",StringComparison.Ordinal)){
                 await queue.WaitAsync();
                 locked=true;
@@ -292,30 +293,30 @@ class Window:Form {
                     Process.Start("explorer.exe","\""+(op=="notes"?library.Notes:library.Exports)+"\"");break;
                 case "lanName":result=Environment.MachineName;break;
                 case "lanForget":
-                    if(sharing!=null)sharing.Dispose();
-                    sharing=null;
-                    LanServer.Forget();
+                    if(sharing[slot]!=null)sharing[slot].Dispose();
+                    sharing[slot]=null;
+                    LanServer.Forget(slot);
                     break;
                 case "lanStart":
                     bool restore=m.ContainsKey("restore") && (bool)m["restore"];
-                    if(restore && sharing!=null && sharing.Available){result=sharing.Invitation;break;}
-                    if(sharing!=null)sharing.Dispose();
+                    if(restore && sharing[slot]!=null && sharing[slot].Available){result=sharing[slot].Invitation;break;}
+                    if(sharing[slot]!=null)sharing[slot].Dispose();
                     LanServer server=null;
                     server=await Task.Run(()=>new LanServer((request,text)=>{
                         BeginInvoke((Action)(()=>{
-                            if(!exiting && server==sharing)
-                                core.PostWebMessageAsJson(Library.Json().Serialize(new { @event="lan",request,text }));
+                            if(!exiting && server==sharing[slot])
+                                core.PostWebMessageAsJson(Library.Json().Serialize(new { @event="lan",request,text,slot }));
                         }));
-                    },restore,m.ContainsKey("reverse")?(string)m["reverse"]:null));
-                    sharing=server;
+                    },restore,m.ContainsKey("reverse")?(string)m["reverse"]:null,slot));
+                    sharing[slot]=server;
                     result=server.Invitation;
                     break;
                 case "lanReply":
-                    if(sharing!=null)sharing.Reply((string)m["request"],(string)m["text"]);
+                    if(sharing[slot]!=null)sharing[slot].Reply((string)m["request"],(string)m["text"]);
                     break;
                 case "lanStop":
-                    if(sharing!=null)sharing.Dispose();
-                    sharing=null;
+                    if(sharing[slot]!=null)sharing[slot].Dispose();
+                    sharing[slot]=null;
                     break;
                 case "pdf":result=await Print(m);break;
                 default:result=await Task.Run(()=>library.Run(op,m));break;

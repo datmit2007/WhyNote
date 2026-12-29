@@ -34,7 +34,7 @@ import { exportDialog, exportPage } from './pdf.js'
 import { example } from './sample.js'
 import { wifi, setupWifi, markPage, scope, pageSync } from './wifi.js'
 import { mapped, uniquePath } from './links.js'
-import { settled } from './syncFiles.js'
+import { settled, devices } from './syncFiles.js'
 import { copySelection, pasteSelection } from './clipboard.js'
 
 let starred = false,
@@ -115,7 +115,7 @@ function tree(draft) {
             [
               ['New page', () => newPage(f), 'FilePlus'],
               ['New subfolder', () => newFolder(f), 'FolderPlus'],
-              ...(prefs.wifi?.peer ? [['Share this folder…', () => scope(f), 'Wifi']] : []),
+              ...(devices().some(cfg => cfg.peer) ? [['Share this folder…', () => scope(f), 'Wifi']] : []),
               ['Rename', () => rename(f, true, row.querySelector('span')), 'SquarePen'],
               ...(![...library.folders, ...library.pages].some((p) => p.startsWith(f + '/'))
                 ? [['Delete empty folder', () => remove(f, true), 'Trash2']]
@@ -430,8 +430,8 @@ function remove(id, folder = false) {
       folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad || isMac ? 'Recently Deleted?' : 'the Recycle Bin?')
     )
   )
-  if (!folder && prefs.wifi?.links.some(l => l.path === id))
-    body.append(el('p', '', 'Sync will stop for this page. The other device keeps its copy.'))
+  if (!folder && devices().some(cfg => cfg.links.some(l => l.path === id)))
+    body.append(el('p', '', 'Sync will stop for this page. Other devices keep their copies.'))
   submit(
     'Delete',
     async () => {
@@ -458,8 +458,8 @@ function remove(id, folder = false) {
   )
 }
 function pageMenu(b, id, pos) {
-  const linked = prefs.wifi?.links.some(l => l.path === id)
-  const syncLabel = id === path || !prefs.wifi?.peer ? 'Wi-Fi sync…' :
+  const linked = devices().some(cfg => cfg.links.some(l => l.path === id))
+  const syncLabel = id === path || devices().filter(cfg => cfg.peer).length !== 1 ? 'Wi-Fi sync…' :
     linked ? 'Stop syncing this page…' : 'Share via Wi-Fi…'
   menu(
     b,

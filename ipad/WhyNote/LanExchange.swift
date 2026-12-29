@@ -94,8 +94,8 @@ final class LanExchange {
     }
 
     // The common page is separate from preferences and exported .wnote files.
-    static func checkpoint(_ id: String, write: String?) throws -> String {
-        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+    static func checkpoint(_ id: String, write: String?, directory: URL? = nil) throws -> String {
+        let root = try directory ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
         let name = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
         let url = root.appendingPathComponent("sync-" + name + ".json")
@@ -109,10 +109,10 @@ final class LanExchange {
 }
 
 enum PairingKey {
-    static func value(_ update: String? = nil) throws -> String {
+    static func value(_ update: String? = nil, second: Bool = false) throws -> String {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: Bundle.main.bundleIdentifier! + ".wifi",
-                                    kSecAttrAccount as String: "Windows"]
+                                    kSecAttrAccount as String: second ? "Second" : "Windows"]
         if let update {
             let attrs: [String: Any] = [
                 kSecValueData as String: Data(update.utf8),
