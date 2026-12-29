@@ -179,7 +179,7 @@ function dismissWifi(e) {
   if (e.type === 'pointerdown') {
     dismissClick = null
     dismissed.delete(id)
-    if (pop.contains(e.target) || owner?.contains(e.target)) return
+    if (pop.contains(e.target) || (owner !== $('tree') && owner?.contains(e.target))) return
     const consume = !pop.hidden && pop.querySelector('.wifiCard') && $('viewport').contains(e.target)
     hide()
     if (!consume) return

@@ -137,3 +137,18 @@ test('diagonal of a three stays smooth before the middle reversal at 250%', () =
     assert.ok(Math.max(...errors) < 0.08, String(Math.max(...errors)))
   }
 })
+
+test('a tiny deliberate double reversal in a three keeps both tips', () => {
+  const turns = [[10, 0], [0, 7], [2, 7.2], [0, 8.5], [10, 12]]
+  const raw = [turns[0]]
+  for (let i = 1; i < turns.length; i++) {
+    const [x, y] = turns[i - 1], dx = turns[i][0] - x, dy = turns[i][1] - y
+    const n = Math.ceil(Math.hypot(dx, dy) / 0.25)
+    for (let j = 1; j <= n; j++) raw.push([x + dx * j / n, y + dy * j / n])
+  }
+  const curve = curveSamples(stroke(raw, 0, 0, 'strong', 1))
+  for (const [x, y] of turns.slice(1, 4)) {
+    const error = Math.min(...curve.map(([u, v]) => Math.hypot(u - x, v - y)))
+    assert.ok(error < 0.25, String(error))
+  }
+})

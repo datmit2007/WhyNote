@@ -143,7 +143,7 @@ class Library {
             try {if(File.Exists(prefs))settings=Json().Deserialize<Map>(File.ReadAllText(prefs));} catch(ArgumentException){}
             return new {pages,folders,settings,notes=Notes,exports=Exports,
                 build=System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(Library).Assembly.Location).FilePrivatePart,
-                version=typeof(Library).Assembly.GetName().Version.ToString(2)};
+                version=typeof(Library).Assembly.GetName().Version.ToString(3)};
         case "prefs":
             var bytes=Encoding.UTF8.GetBytes(Json().Serialize(m["settings"]));
             var backup = Path.Combine(root,"app","workspace-before-1.3.json");

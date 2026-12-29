@@ -20,8 +20,8 @@ function switchTo(s) {
   wifi(s)
 }
 
-const speedNames = { standard: 'Standard', continuous: 'Continuous', stroke: 'Per stroke' }
-const speedIcons = { standard: 'Clock', continuous: 'Refresh', stroke: 'Zap' }
+const speedNames = { standard: 'Eco', stroke: 'Per stroke', instant: 'Instant' }
+const speedIcons = { standard: 'Clock', stroke: 'Refresh', instant: 'Zap' }
 let options, badge, openCard, pairing, renderKey
 function paint(node, key, text = '') {
   if (node.dataset.sync === key && node.textContent === text) return
@@ -493,8 +493,8 @@ function speedControl(parent) {
   const owner = session
   const panel = el('div', 'speedPanel')
   const modes = Object.keys(speedNames)
-  const hints = ['Groups edits to save battery.', 'Sends changes several times a second.',
-    'Sends on pen lift. Uses more battery.']
+  const hints = ['Groups edits to save battery.', 'Sends each stroke on pen lift.',
+    'Shows ink as you write. Uses more battery.']
   const title = el('div', 'speedTitle')
   const current = el('span')
   title.append(el('b', '', 'Sync speed'), current)
@@ -521,12 +521,14 @@ function speedControl(parent) {
   function display(i, fraction) {
     const mode = modes[i]
     panel.style.setProperty('--speed', fraction * 100 + '%')
+    const text = mode === 'instant' && owner.state.phase === 'online' && owner.state.supportsInk === false
+      ? 'Sending on pen lift. Update the other device for Instant.' : hints[i]
+    if (hint.textContent !== text) hint.textContent = text
     if (panel.dataset.mode === mode) return
     panel.dataset.mode = mode
     slider.value = String(i)
     slider.setAttribute('aria-valuetext', speedNames[mode])
     current.textContent = speedNames[mode]
-    hint.textContent = hints[i]
     buttons.forEach((b, index) => b.setAttribute('aria-pressed', String(i === index)))
   }
   let committed
@@ -535,12 +537,12 @@ function speedControl(parent) {
     const mode = owner.syncSpeed(), i = modes.indexOf(mode)
     display(i, i / 2)
     if (mode === committed) return
-    if (committed && mode === 'stroke') discharge(panel, rail)
+    if (committed && mode === 'instant') discharge(panel, rail)
     else panel.querySelector('.speedFlash')?.remove()
     committed = mode
   }
   function apply(i) {
-    const replay = modes[i] === 'stroke' && owner.syncSpeed() === 'stroke'
+    const replay = modes[i] === 'instant' && owner.syncSpeed() === 'instant'
     owner.setSpeed(modes[i])
     panel.reflect()
     if (replay) discharge(panel, rail)

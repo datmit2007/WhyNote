@@ -134,7 +134,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         if ((await ui.host('read',{path:store.path})).doc.items.length!==initial) throw Error('Persist')
         document.getElementById('settings').click()
         document.querySelector('#categories button[aria-label="Updates"]').click()
-        if (!document.querySelector('article').innerText.includes('WhyNote 1.4 (20)') || document.querySelector('article .switch')) throw Error('Updates')
+        if (!document.querySelector('article').innerText.includes('WhyNote 1.4.1 (21)') || document.querySelector('article .switch')) throw Error('Updates')
         return 'OK'
         """
         web.callAsyncJavaScript(js,arguments:[:],in:nil,in:.page) { [self] result in
@@ -178,11 +178,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             reply(true,nil)
         case "lanName": reply(Host.current().localizedName ?? "Mac",nil)
         case "lanExchange":
-            guard let code = args["invite"] as? String, let text = args["text"] as? String
-            else { reply(nil,"Missing invitation."); return }
-            do {
-                try LanExchange(invite:code,text:text,computer:args["computer"] as? String).run(reply)
-            } catch { reply(nil,error.localizedDescription) }
+            do { try LanExchange.exchange(args, reply: reply) }
+            catch { reply(nil,error.localizedDescription) }
         case "lanRemember":
             background {
                 let update = args["invite"] as? String

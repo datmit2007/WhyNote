@@ -164,13 +164,23 @@ test('three connections can race to deliver one UUID and move its folder while o
   await drain([2,1,0])
   await verify(['first'],'Math/Exam')
   assert.deepEqual([...mac.folders],['Math'])
+  await pad.store.load('Math/Exam')
+  await win.syncFiles.ensureFolder('Term')
+  await win.host('move', { path: 'Math', to: 'Term/Math', folder: true })
+  win.store.relocate('Math', 'Term/Math', true)
+  await win.store.scan()
+  add(pad, 'offline')
+  await drain([2])
+  await drain([1,0,2])
+  await verify(['first', 'offline'], 'Term/Math/Exam')
+  for (const d of [win, mac, pad]) assert.deepEqual([...d.folders].sort(), ['Term', 'Term/Math'])
 })
 
 test('restarting a tablet restores two independent checkpoints and unsent edits', async t => {
   const {win, mac, pad, start} = await mesh(t)
   await start()
   link(pad,0).setSpeed('stroke')
-  link(pad,1).setSpeed('continuous')
+  link(pad,1).setSpeed('standard')
   add(pad,'next')
   await pad.store.flush()
   assert.equal(pad.history.size,2)
@@ -189,7 +199,7 @@ test('restarting a tablet restores two independent checkpoints and unsent edits'
     for (const s of d.peer.sessions) assert.equal(s.state.issues.size,0)
   }
   assert.equal(link(win,0).syncSpeed(),'stroke')
-  assert.equal(link(mac,0).syncSpeed(),'continuous')
+  assert.equal(link(mac,0).syncSpeed(),'standard')
 })
 test('forget and pair again after an unlinked rename, no duplicate on the host', async t => {
   const {win, mac, pad, start, drain} = await mesh(t)
@@ -355,7 +365,7 @@ test('three-way teaching session with outages, background copies, delayed replie
   await start()
   const expected = new Set(['base'])
   for (const s of pad.peer.sessions) s.setSpeed('stroke')
-  link(mac,1).setSpeed('continuous')
+  link(mac,1).setSpeed('stroke')
   for (let i = 0; i < 48; i++) {
     const writer = all[i % 3]
     const id = 's' + (7919 * i % 997)
@@ -444,4 +454,37 @@ test('a revision during a large Mac download discards the partial copy and deliv
   assert.deepEqual(pad.pages.get('Lesson'),mac.pages.get('Lesson'))
   assert.equal(pad.pages.get('Lesson').doc.items[1].id,'revision')
   assert.equal(link(pad,1).state.issues.size,0)
+})
+
+test('Instant ink previews are bidirectional, ephemeral and scoped to one pair and page', async t => {
+  const {win, mac, pad, all, start, drain, verify} = await mesh(t)
+  await start()
+  const frames = all.map(d => {
+    const list = []
+    d.window.addEventListener('remoteInk', e => {
+      if (e.detail.frame) list.push(e.detail.frame.id)
+    })
+    return list
+  })
+  link(pad, 0).setSpeed('instant')
+  link(pad, 1).setSpeed('stroke')
+  await drain()
+  async function draw(d, id, page = d.store.doc.id) {
+    d.window.dispatchEvent(new CustomEvent('inkPreview', { detail: { ...ink(id), page } }))
+    await new Promise(resolve => setImmediate(resolve))
+    d.window.dispatchEvent(new Event('inkLift'))
+  }
+  await draw(pad, 'private', 'unshared')
+  await draw(pad, 'exam')
+  await draw(win, 'feedback')
+  assert.deepEqual(frames, [['exam'], [], ['feedback']])
+  await verify(['base'])
+  add(pad, 'exam')
+  add(win, 'feedback')
+  await drain()
+  await verify(['base', 'exam', 'feedback'])
+  link(pad, 0).setSpeed('stroke')
+  await drain()
+  await draw(pad, 'after')
+  assert.deepEqual(frames, [['exam'], [], ['feedback']])
 })

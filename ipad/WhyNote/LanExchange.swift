@@ -3,13 +3,51 @@ import Network
 import CryptoKit
 import Security
 
-/// One request per connection. Authenticate the Windows certificate before
+/// Authenticate the desktop certificate before
 /// sending the invitation secret. Never store credentials in the notebook.
-final class LanExchange {
+// After run(), mutable connection state is confined to the exchange queue.
+final class LanExchange: @unchecked Sendable {
     private static let limit = 16 * 1024 * 1024
     private let queue = DispatchQueue(label: "WhyNote.exchange")
     private let connection: NWConnection
-    private let packet: Data
+    private let key: Data
+    private let initial: Data
+    private let route: String
+    private var serial = 0
+    private var persistent = false
+    // A separate connection for each peer and direction prevents a long
+    // poll from delaying a Pencil update or a regular notebook transfer.
+    @MainActor private static var streams = [String: LanExchange]()
+    @MainActor static func exchange(_ args: [String:Any], reply: @escaping (Any?,String?) -> Void) throws {
+        guard let invite = args["invite"] as? String, let text = args["text"] as? String else { throw Failure.invalid }
+        let computer = args["computer"] as? String
+        let service = args["service"] as? Bool == true
+        guard let lane = args["lane"] as? String, lane == "push" || lane == "pull" else {
+            try LanExchange(invite: invite, text: text, computer: computer, service: service).run(reply)
+            return
+        }
+        let index = (args["slot"] as? Int == 1 ? "1" : "0") + lane
+        let route = routeID(invite, computer, service)
+        if let stream = streams[index], stream.route == route, case .ready = stream.connection.state {
+            let data = Data(text.utf8)
+            guard (1...limit).contains(data.count) else { throw Failure.large }
+            stream.queue.async {
+                guard stream.reply == nil else { DispatchQueue.main.async { reply(nil,"Busy") }; return }
+                stream.reply = reply
+                stream.send(data)
+            }
+        } else {
+            let stream = try LanExchange(invite: invite, text: text, computer: computer, service: service)
+            streams[index]?.connection.cancel()
+            streams[index] = stream
+            stream.persistent = true
+            stream.run(reply)
+        }
+    }
+    private static func routeID(_ invite: String, _ computer: String?, _ service: Bool) -> String {
+        invite + "|" + (computer ?? "") + (service ? "|service" : "")
+    }
+
     private var reply: ((Any?, String?) -> Void)?
 
     // Derive a stable service label from the public certificate fingerprint.
@@ -56,9 +94,12 @@ final class LanExchange {
         let endpoint: NWEndpoint = service
             ? .service(name: Self.serviceName(pin), type: "_whynote._tcp", domain: "local.", interface: nil)
             : .hostPort(host: target, port: port)
-        connection = NWConnection(to: endpoint, using: NWParameters(tls: tls))
-        let header = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
-        packet = Data(code.suffix(16)) + header + body
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        connection = NWConnection(to: endpoint, using: NWParameters(tls: tls, tcp: tcp))
+        key = Data(code.suffix(16))
+        initial = body
+        route = Self.routeID(invite, computer, service)
     }
 
     enum Failure: LocalizedError {
@@ -70,7 +111,7 @@ final class LanExchange {
 
     func run(_ result: @escaping (Any?, String?) -> Void) {
         reply = result
-        queue.asyncAfter(deadline: .now() + 16) { [weak self] in self?.finish(nil) }
+        queue.asyncAfter(deadline: .now() + 16) { [weak self] in if self?.serial == 0 { self?.finish(nil) } }
         connection.stateUpdateHandler = { [self] state in
             switch state {
             case .failed, .cancelled: finish(nil)
@@ -78,19 +119,29 @@ final class LanExchange {
                 queue.asyncAfter(deadline: .now() + 3) { [weak self] in
                     if let self, case .waiting = self.connection.state { self.finish(nil) }
                 }
-            case .ready:
-                connection.send(content: packet, completion: .contentProcessed { error in
-                    if error != nil { self.finish(nil); return }
-                    self.read(4) { header in
-                        let size = header.reduce(0) { ($0 << 8) | Int($1) }
-                        guard (1...Self.limit).contains(size) else { self.finish(nil); return }
-                        self.read(size) { self.finish(String(data: $0, encoding: .utf8)) }
-                    }
-                })
+            case .ready: send(initial)
             default: break
             }
         }
         connection.start(queue: queue)
+    }
+
+    private func send(_ body: Data) {
+        serial += 1
+        let token = serial
+        let header = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
+        queue.asyncAfter(deadline: .now() + (persistent ? 4 : 16)) { [weak self] in
+            guard let self, self.serial == token else { return }
+            self.finish(nil)
+        }
+        connection.send(content: key + header + body, completion: .contentProcessed { error in
+            if error != nil { self.finish(nil); return }
+            self.read(4) { header in
+                let size = header.reduce(0) { ($0 << 8) | Int($1) }
+                guard (1...Self.limit).contains(size) else { self.finish(nil); return }
+                self.read(size) { self.finish(String(data: $0, encoding: .utf8)) }
+            }
+        })
     }
 
     private func read(_ size: Int, then: @escaping (Data) -> Void) {
@@ -101,10 +152,12 @@ final class LanExchange {
     }
 
     private func finish(_ text: String?) {
+        if !persistent || text == nil {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+        }
         guard let done = reply else { return }
         reply = nil
-        connection.stateUpdateHandler = nil
-        connection.cancel()
         DispatchQueue.main.async {
             done(text, text == nil ? "Check Wi-Fi, Local Network access and the invitation." : nil)
         }

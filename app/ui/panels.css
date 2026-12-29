@@ -683,19 +683,19 @@ article:has(.themes) .choice {
   content: ''; position: absolute; top: 2px; left: calc(50% - 2.5px);
   width: 5px; height: 5px; border-radius: 50%; background: var(--muted);
 }
-.speedPanel[data-mode=stroke] .speedLine::after { background: var(--surface); opacity: .46; }
+.speedPanel[data-mode=instant] .speedLine::after { background: var(--surface); opacity: .46; }
 .speedKnob {
   position: absolute; left: var(--speed); top: 50%; transform: translate(-50%, -50%);
   height: 20px; width: 20px; border-radius: 50%; background: var(--fg);
   box-shadow: 0 0 0 2px var(--surface), 0 2px 6px var(--shadow);
 }
 .speedRail:has(:focus-visible) .speedKnob { outline: 1px solid var(--bolt); outline-offset: 4px; }
-.speedPanel[data-mode=stroke] .speedKnob {
+.speedPanel[data-mode=instant] .speedKnob {
   background: var(--bolt);
   box-shadow: 0 0 0 2px var(--surface), 0 0 14px color-mix(in srgb,var(--bolt) 60%, transparent);
 }
 .syncSpeed button { width: calc(100% / 3); padding: 4px 0; font-size: 12px; gap: 4px; color: var(--muted); }
-.syncSpeed button[aria-pressed=true], .speedPanel[data-mode=stroke] .speedTitle span { color: var(--fg); }
+.syncSpeed button[aria-pressed=true], .speedPanel[data-mode=instant] .speedTitle span { color: var(--fg); }
 #popup .syncSpeed button[aria-pressed=true] svg { color: var(--bolt); }
 #popup .speedPanel .speedHint, .speedPanel .speedHint {
   display: block; font-size: 12px; line-height: 1.4; margin: 4px 8px; color: var(--muted);

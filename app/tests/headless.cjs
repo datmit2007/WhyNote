@@ -120,6 +120,8 @@ async function test() {
       return await require('./devices.cjs')({ p, click, shot, errors })
     if (process.env.WHYNOTE_RELEASE)
       return await require('./release.cjs')({p, click, shot, wait, errors})
+    if (process.env.WHYNOTE_MOVEMENT)
+      return await require('./movement.cjs')({ p, click, wait, flush, errors, enter })
     if (process.env.WHYNOTE_NAV)
       return await require('./navigation.cjs')({ p, click, wait, flush, errors })
     if (process.env.WHYNOTE_COLORS)

@@ -10,7 +10,7 @@ export function particles(flow) {
   let frame, last, distance = 0, width
   function draw(now) {
     if (!canvas.isConnected) return
-    const fast = flow.closest('.speedPanel').dataset.mode === 'stroke'
+    const fast = flow.closest('.speedPanel').dataset.mode === 'instant'
     const elapsed = Math.min(64, now - (last ?? now))
     last = now
     distance = (distance + elapsed * (fast ? .218 : .065)) % 112

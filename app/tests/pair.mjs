@@ -305,7 +305,7 @@ test('speed is shared, per-stroke delivery uses one patch, stale desktop edits r
   await pad.sync()
   await pad.store.load(page)
   await pad.sync()
-  assert.equal(pad.peer.syncSpeed(), 'continuous')
+  assert.equal(pad.peer.syncSpeed(), 'stroke')
   pad.peer.setSpeed('stroke')
   await pad.sync()
   assert.equal(pc.peer.syncSpeed(), 'stroke')

@@ -1,5 +1,6 @@
 import { host as bridge, isIPad, isMac, toast } from './ui.js'
 import * as store from './store.js'
+import { instantInk } from './instant.js'
 import { fits, tooLarge, sendPage, fetchPage, transferBuffer } from './transfer.js'
 import { equal } from './sync.js'
 import { respond, reconcile, push, media, combine } from './exchange.js'
@@ -25,9 +26,10 @@ function createSession(slot) {
   const pending = new Map()
   // One shared preference per pair. A logical clock avoids depending on
   // synchronized system clocks. Resolve simultaneous choices deterministically.
-  const modes = ['standard', 'continuous', 'stroke']
+  const modes = ['standard', 'stroke', 'instant']
   function syncSpeed() {
     const value = settings().speed?.mode
+    if (value === 'continuous') return 'stroke'
     return modes.includes(value) ? value : 'standard'
   }
   let wake, queued = false, baseline, lastHello = 0
@@ -37,6 +39,7 @@ function createSession(slot) {
     wake = setTimeout(() => { next = 0; maintain() }, delay)
   }
   function setSpeed(mode) {
+    if (mode === 'continuous') mode = 'stroke'
     const cfg = settings()
     if (!modes.includes(mode) || syncSpeed() === mode) return
     cfg.speed = { mode, clock: (cfg.speed?.clock || 0) + 1, device: cfg.self }
@@ -44,6 +47,7 @@ function createSession(slot) {
     schedule(0)
   }
   function receiveSpeed(remote) {
+    if (remote?.mode === 'continuous') remote = { ...remote, mode: 'stroke' }
     const cfg = settings(), local = cfg.speed
     if (!remote || !modes.includes(remote.mode) || !Number.isSafeInteger(remote.clock) ||
         remote.clock < 1 || ![cfg.peer, cfg.self].includes(remote.device)) return
@@ -52,6 +56,27 @@ function createSession(slot) {
       changed()
     }
   }
+  const preview = instantInk({
+    client,
+    current() {
+      const cfg = settings()
+      if (!cfg?.peer || !state.supportsInk || document.hidden || state.phase !== 'online' || cfg.disconnected ||
+          paused() || state.selecting || syncSpeed() !== 'instant' || !store.doc) return
+      const link = byID(store.doc.id)
+      if (link && link.path === store.path && !link.problem && !link.remoteIssue) return link
+    },
+    async exchange(lane, frame) {
+      if (!invite) throw retry
+      const text = JSON.stringify(wire('ink', { ...frame, lane }))
+      const raw = await host('lanExchange', {
+        invite, text, lane, ...(viaService ? { service: true } : useName ? { computer: settings().name } : {}),
+      })
+      return JSON.parse(raw)
+    },
+    render(frame) {
+      window.dispatchEvent(new CustomEvent('remoteInk', { detail: { slot, frame } }))
+    },
+  })
   function signal() { window.dispatchEvent(new Event('wifiState')) }
   function phase(value) {
     if (value === state.phase) return
@@ -69,7 +94,7 @@ function createSession(slot) {
     phase('online')
   }
   function wire(op, args = {}) {
-    return { op, version: 3, device: settings().self, name, multipart: true, macService: isMac, ...args }
+    return { op, version: 3, device: settings().self, name, instant: true, multipart: true, macService: isMac, ...args }
   }
   function checkDevice(message) {
     if (message.version !== 3 || !message.device || typeof message.device !== 'string')
@@ -163,7 +188,9 @@ function createSession(slot) {
     }
     return {
       notebook: cfg.rules.some(r => !r.root && r.keep),
-      speed: cfg.speed, links: summary(cfg), removed: cfg.removed, folders: folders(),
+      speed: state.supportsInk === false && syncSpeed() === 'instant'
+        ? { ...cfg.speed, mode: 'stroke' } : cfg.speed,
+      links: summary(cfg), removed: cfg.removed, folders: folders(),
       moves: cfg.folderMoves, receipts: cfg.receipts,
       // A name collision can block an incoming page before it has a link.
       problems: [...state.issues.keys()],
@@ -171,6 +198,7 @@ function createSession(slot) {
   }
   function readManifest(message) {
     const cfg = settings()
+    state.supportsInk = message.instant === true
     state.remotePaused = !!message.paused
     if (paused() || !Array.isArray(message.links)) return signal()
     receiveSpeed(message.speed)
@@ -334,6 +362,7 @@ function createSession(slot) {
     if (message.version !== 3) throw Error('Update all devices to WhyNote 1.3 or later.')
     if (!cfg.peer || cfg.peer !== message.device)
       throw Error('Pair these devices again.')
+    if (message.op === 'ink') return preview.answer(message)
     if (message.op === 'bye') {
       phase('disconnected')
       return { ok: true }
@@ -631,6 +660,7 @@ function createSession(slot) {
         if (!invite) invite = await host('lanRemember')
         if (!invite) throw Error('Pair this device again.')
         await round()
+        preview.refresh()
       } else if (state.phase !== 'online') {
         invite = await host('lanStart', { restore: true })
       }
@@ -645,7 +675,7 @@ function createSession(slot) {
       const online = state.phase === 'online'
       const fast = online && client && !paused() && !cfg.disconnected && cfg.links.length &&
         syncSpeed() !== 'standard' && !state.reason && version === generation
-      const delay = !fast ? (online ? 1050 : 2400) : syncSpeed() === 'stroke' ? (queued ? 0 : 180) : 320
+      const delay = !fast ? (online ? 1050 : 2400) : queued ? 0 : 180
       next = Date.now() + delay
       if (queued && !online && !cfg.disconnected) next = 0
       if (fast) schedule(delay)
@@ -693,6 +723,7 @@ function createSession(slot) {
   async function disconnect(forget = false) {
     const cfg = settings()
     cfg.disconnected = true
+    state.supportsInk = undefined
     transfer.clear()
     generation++
     if (client && invite) send('bye').catch(() => {})
@@ -733,7 +764,7 @@ function createSession(slot) {
       for (const id of pending.keys()) if (!byID(id)) pending.delete(id)
     })
     if (client) window.addEventListener('notebookEdit', () => {
-      if (syncSpeed() !== 'stroke' || state.phase !== 'online' || cfg.disconnected ||
+      if (syncSpeed() === 'standard' || state.phase !== 'online' || cfg.disconnected ||
           paused() || !cfg.links.some(l => l.path === store.path)) return
       // Serialize in-flight sends. The trailing pass includes all newer edits.
       if (running) queued = true

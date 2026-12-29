@@ -29,7 +29,7 @@ sealed class LanServer : IDisposable {
     readonly Action<string,string> dispatch;
     readonly ConcurrentDictionary<string,TaskCompletionSource<string>> pending =
         new ConcurrentDictionary<string,TaskCompletionSource<string>>();
-    readonly SemaphoreSlim slots = new SemaphoreSlim(3);
+    readonly SemaphoreSlim slots = new SemaphoreSlim(5);
     volatile bool stopped;
     public readonly string Invitation;
 
@@ -150,26 +150,31 @@ sealed class LanServer : IDisposable {
         using (var timeout = new Timer(_ => client.Close(), null, 25000, Timeout.Infinite))
         using (var stream = new SslStream(client.GetStream())) {
             stream.AuthenticateAsServer(cert, false, SslProtocols.Tls12, false);
-            var supplied = Read(stream, secret.Length);
-            int diff = 0;
-            for (int i = 0; i < secret.Length; i++) diff |= supplied[i] ^ secret[i];
-            if (diff != 0 || stopped) return;
-            int length = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(Read(stream, 4), 0));
-            if (length <= 0 || length > Limit) return;
-            var text = new UTF8Encoding(false, true).GetString(Read(stream, length));
-            var id = Guid.NewGuid().ToString("N");
-            var reply = new TaskCompletionSource<string>();
-            pending[id] = reply;
-            try {
-                if (stopped) return;
-                dispatch(id, text);
-                if (!reply.Task.Wait(12000) || stopped) return;
-                var bytes = Encoding.UTF8.GetBytes(reply.Task.Result);
-                if (bytes.Length > Limit) bytes = Encoding.UTF8.GetBytes("{\"error\":\"Page too large\"}");
-                var header = BitConverter.GetBytes(IPAddress.HostToNetworkOrder(bytes.Length));
-                stream.Write(header, 0, 4);
-                stream.Write(bytes, 0, bytes.Length);
-            } finally { pending.TryRemove(id, out reply); }
+            client.NoDelay = true;
+            while (!stopped) {
+                var supplied = Read(stream, secret.Length);
+                int diff = 0;
+                for (int i = 0; i < secret.Length; i++) diff |= supplied[i] ^ secret[i];
+                if (diff != 0 || stopped) return;
+                int length = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(Read(stream, 4), 0));
+                if (length <= 0 || length > Limit) return;
+                var text = new UTF8Encoding(false, true).GetString(Read(stream, length));
+                var id = Guid.NewGuid().ToString("N");
+                var reply = new TaskCompletionSource<string>();
+                pending[id] = reply;
+                try {
+                    if (stopped) return;
+                    dispatch(id, text);
+                    if (!reply.Task.Wait(12000) || stopped) return;
+                    var bytes = Encoding.UTF8.GetBytes(reply.Task.Result);
+                    if (bytes.Length > Limit) bytes = Encoding.UTF8.GetBytes("{\"error\":\"Page too large\"}");
+                    var header = BitConverter.GetBytes(IPAddress.HostToNetworkOrder(bytes.Length));
+                    stream.Write(header, 0, 4);
+                    stream.Write(bytes, 0, bytes.Length);
+                    if (!reply.Task.Result.StartsWith("{\"ink\":true", StringComparison.Ordinal)) return;
+                    timeout.Change(25000, Timeout.Infinite);
+                } finally { pending.TryRemove(id, out reply); }
+            }
         }
     }
     public void Reply(string id, string text) {

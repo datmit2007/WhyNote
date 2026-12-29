@@ -85,7 +85,9 @@ final class DesktopServer {
                 let pin = Data(SHA256.hash(data:SecCertificateCopyData(leaf) as Data))
                 let tls = NWProtocolTLS.Options()
                 sec_protocol_options_set_local_identity(tls.securityProtocolOptions,local)
-                let params = NWParameters(tls:tls)
+                let tcp = NWProtocolTCP.Options()
+                tcp.noDelay = true
+                let params = NWParameters(tls:tls, tcp:tcp)
                 params.requiredLocalEndpoint = .hostPort(host:.ipv4(ip),port:NWEndpoint.Port(rawValue:pair.port)!)
                 let service = try NWListener(using:params)
                 service.service = NWListener.Service(name: LanExchange.serviceName(pin), type: "_whynote._tcp")
@@ -140,22 +142,33 @@ final class DesktopServer {
             clients[id] = nil
         }
         client.start(queue:.main)
-        DispatchQueue.main.asyncAfter(deadline:.now()+20) { close() }
-        client.receive(minimumIncompleteLength:20,maximumLength:20) { [self] header,_,_,_ in
-            guard let header, header.count == 20, key.count == 16, clients[id] != nil else { close(); return }
-            let mismatch = zip(key,header).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) }
-            let count = header.suffix(4).reduce(0) { $0 << 8 | Int($1) }
-            guard mismatch == 0, (1...16777216).contains(count) else { close(); return }
-            client.receive(minimumIncompleteLength:count, maximumLength:count) { [self] data,_,_,_ in
-                guard clients[id] != nil, let data, data.count == count, let text = String(data:data,encoding:.utf8)
-                else { close(); return }
-                answer?(text) { result in
-                    guard let result else { close(); return }
-                    let bytes = Data((result.utf8.count <= 16777216 ? result : #"{"error":"Page too large"}"#).utf8)
-                    let size = withUnsafeBytes(of:UInt32(bytes.count).bigEndian) { Data($0) }
-                    client.send(content:size+bytes,completion:.contentProcessed { _ in close() })
+        var sequence = 0
+        func readFrame() {
+            sequence += 1
+            let token = sequence
+            DispatchQueue.main.asyncAfter(deadline:.now()+20) {
+                if sequence == token { close() }
+            }
+            client.receive(minimumIncompleteLength:20,maximumLength:20) { [self] header,_,_,_ in
+                guard let header, header.count == 20, key.count == 16, clients[id] != nil else { close(); return }
+                let mismatch = zip(key,header).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) }
+                let count = header.suffix(4).reduce(0) { $0 << 8 | Int($1) }
+                guard mismatch == 0, (1...16777216).contains(count) else { close(); return }
+                client.receive(minimumIncompleteLength:count, maximumLength:count) { [self] data,_,_,_ in
+                    guard clients[id] != nil, let data, data.count == count, let text = String(data:data,encoding:.utf8)
+                    else { close(); return }
+                    answer?(text) { result in
+                        guard let result else { close(); return }
+                        let bytes = Data((result.utf8.count <= 16777216 ? result : #"{"error":"Page too large"}"#).utf8)
+                        let size = withUnsafeBytes(of:UInt32(bytes.count).bigEndian) { Data($0) }
+                        client.send(content:size+bytes,completion:.contentProcessed { error in
+                            if error == nil && result.hasPrefix(#"{"ink":true"#) { readFrame() }
+                            else { close() }
+                        })
+                    }
                 }
             }
         }
+        readFrame()
     }
 }

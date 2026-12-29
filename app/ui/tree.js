@@ -1,5 +1,6 @@
 import { $, el, icon, button, menu, isIPad } from './ui.js'
 import { prefs, library, path, parent, title, remember } from './store.js'
+import { under } from './links.js'
 import { devices } from './syncFiles.js'
 import { markPage, resetMarks, scope } from './wifi.js'
 
@@ -14,7 +15,7 @@ function byFolder(paths) {
   return groups
 }
 const searchKey = text => text.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replaceAll('đ', 'd')
-export function renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, tree }, draft) {
+export function renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, moveMenu, moveEntry, tree }, draft) {
   const sort = (a, b) => order.compare(a, b) * (reverse ? -1 : 1)
   const root = $('tree'),
     query = $('search').value.trim().toLowerCase(),
@@ -35,6 +36,7 @@ export function renderTree({ starred, reverse, go, newPage, newFolder, rename, r
           open = !prefs.folded.includes(f)
         row.append(icon(open ? 'ChevronDown' : 'ChevronRight', 15), el('span', '', title(f)))
         node.append(row)
+        row.dataset.folder = f
         row.dataset.tip = f
         row.onclick = () => {
           prefs.folded = open ? [...prefs.folded, f] : prefs.folded.filter((k) => k !== f)
@@ -48,6 +50,7 @@ export function renderTree({ starred, reverse, go, newPage, newFolder, rename, r
               ['New page', () => newPage(f), 'FilePlus'],
               ['New subfolder', () => newFolder(f), 'FolderPlus'],
               ...(devices().some(cfg => cfg.peer) ? [['Share this folder…', () => scope(f), 'Wifi']] : []),
+              ['Move to…', () => moveMenu(row, f, true, e), 'FolderInput'],
               ['Rename', () => rename(f, true, row.querySelector('span')), 'SquarePen'],
               ...(!folders.has(f) && !pages.has(f)
                 ? [['Delete empty folder', () => remove(f, true), 'Trash2']]
@@ -55,7 +58,7 @@ export function renderTree({ starred, reverse, go, newPage, newFolder, rename, r
             ],
             e
           )
-        bindPress(row)
+        bindPress(row, moveEntry)
         if (isIPad) {
           const more = button(row, 'Folder options', 'EllipsisVertical', (e) => {
             e.stopPropagation()
@@ -79,7 +82,7 @@ export function renderTree({ starred, reverse, go, newPage, newFolder, rename, r
       row.onclick = () => go(id)
       if (prefs.stars.includes(id)) row.append(icon('Bookmark', 13))
       row.oncontextmenu = (e) => pageMenu(row, id, e)
-      bindPress(row)
+      bindPress(row, moveEntry)
       node.append(row)
     }
   }
@@ -93,12 +96,18 @@ let cancelPress
 document.addEventListener('pointerdown', () => cancelPress?.(), true)
 window.addEventListener('blur', () => cancelPress?.())
 window.addEventListener('scroll', () => cancelPress?.(), true)
-export function bindPress(row) {
+export function bindPress(row, moveEntry) {
   const activate = row.onclick, show = row.oncontextmenu
-  let press, suppress = false
+  let press, target, suppress = false
+  function indicate(next) {
+    target?.classList.remove('dropTarget')
+    target = next
+    target?.classList.add('dropTarget')
+  }
   const cancel = () => {
     if (!press) return
     clearTimeout(press.timer)
+    indicate(null)
     press = null
     suppress = true
     cancelPress = null
@@ -121,15 +130,29 @@ export function bindPress(row) {
     }, 500)
   }
   row.onpointermove = e => {
-    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 9)
-      cancel()
+    if (press?.id !== e.pointerId) return
+    if (!press.dragging && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 7) return
+    if (!moveEntry || e.pointerType !== 'mouse') return cancel()
+    clearTimeout(press.timer)
+    press.dragging = true
+    const hit = document.elementFromPoint(e.clientX, e.clientY)
+    const next = hit?.closest('[data-folder]') || (hit === $('tree') ? hit : null)
+    const from = row.dataset.folder, dir = next?.dataset.folder
+    indicate(from && dir && (from === dir || under(dir, from)) ? null : next)
   }
   row.onlostpointercapture = row.onpointercancel = e => {
     if (press?.id === e.pointerId) cancel()
   }
   row.onpointerup = e => {
     if (press?.id !== e.pointerId) return
+    const drop = target
+    const dragging = press.dragging
     cancel()
+    if (dragging) {
+      if (drop && row.isConnected) moveEntry(row.dataset.note || row.dataset.folder,
+        drop.dataset.folder || '', row.dataset.folder !== undefined)
+      return
+    }
     if (e.pointerType === 'touch') {
       e.preventDefault()
       if (row.isConnected) activate()

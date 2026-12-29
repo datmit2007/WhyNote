@@ -98,7 +98,54 @@ export function art(o, white = false, files = assets, light = lightPaper) {
     opacity: o.type === 'mark' ? 0.39 : 1,
   })
 }
+// Preview paths never enter the item list, hit testing, export or undo.
+const previews = new Map()
+function clearPreview(slot) {
+  const preview = previews.get(slot)
+  if (preview) {
+    clearTimeout(preview.timer)
+    preview.node.remove()
+    previews.delete(slot)
+  }
+}
+window.addEventListener('remoteInk', ({ detail: { slot, frame } }) => {
+  if (!frame || frame.page !== doc?.id) {
+    for (const [key, item] of previews) if (item.slot === slot) clearPreview(key)
+    return
+  }
+  const { id, type, size, color, d, x, y, fixedInk } = frame
+  if (!['pen', 'mark', 'line'].includes(type) || typeof id !== 'string' ||
+      !Number.isFinite(size) || size <= 0 || size > 200 || !Number.isFinite(x) || !Number.isFinite(y) ||
+      !/^#[0-9a-f]{6}$/i.test(color) || typeof d !== 'string' || d.length > 131072 ||
+      !/^[MLCQAZHVSTmlcqazhvst0-9eE., +\-]+$/.test(d)) return
+  const key = slot + ':' + id
+  let preview = previews.get(key)
+  if (!preview?.node.isConnected) {
+    clearPreview(key)
+    if (previews.size >= 32) clearPreview(previews.keys().next().value)
+    if (doc.items.some(o => o.id === id)) return
+    const node = art({ id, type, size, color, fixedInk, x, y, d })
+    node.style.pointerEvents = 'none'
+    node.dataset.preview = slot
+    canvas.append(node)
+    preview = { node, id, slot }
+    previews.set(key, preview)
+  } else {
+    preview.node.setAttribute('d', d)
+    preview.node.setAttribute('transform', 'translate(' + x + ' ' + y + ')')
+  }
+  clearTimeout(preview.timer)
+  preview.timer = setTimeout(() => clearPreview(key), 2400)
+})
+function broadcast(a) {
+  const { id, color, size, type, fixedInk } = a.o
+  const d = a.node.getAttribute('d')
+  if (d.length > 131072) return
+  const detail = { page: doc.id, id, color, size, type, fixedInk, d, x: a.shape?.x || 0, y: a.shape?.y || 0 }
+  window.dispatchEvent(new CustomEvent('inkPreview', { detail }))
+}
 function drawObject(o) {
+  for (const [slot, preview] of previews) if (preview.id === o.id) clearPreview(slot)
   const node = art(o)
   node.obj = o
   node.dataset.ink = ''
@@ -549,7 +596,7 @@ function outline(r, image = false) {
 }
 // Keep the group intact. Its horizontal target is defined by the page,
 // independent of the viewport, guide visibility and zoom.
-function centerSelection() {
+export function centerSelection() {
   if (act || !selection.size || !['lasso', 'select'].includes(tool)) return
   const r = rect()
   const x = LEFT + (WRITE - r.w) / 2
@@ -870,6 +917,7 @@ function down(e) {
   }
   // A dark annotation on a light screenshot must stay dark in either theme.
   if (obj?.type === 'img' && luma(rgb(o.color)) < 72) o.fixedInk = true
+  o.id = crypto.randomUUID()
   act.o = o
   act.pencilZoom = isIPad && e.pointerType === 'pen' && type !== 'line' ? scale : 0
   act.points = [[x, y]]
@@ -882,11 +930,13 @@ function down(e) {
   }
   act.node = art(o)
   canvas.append(act.node)
+  broadcast(act)
 }
 function updateShape(a, tip) {
   a.shape = adjustShape(a.fit, a.heldAt, tip, scale)
   a.node.setAttribute('transform', 'translate(' + a.shape.x + ' ' + a.shape.y + ')')
   a.node.setAttribute('d', a.shape.d)
+  broadcast(a)
   grow(a.shape.x + a.shape.w + 12, a.shape.y + a.shape.h)
 }
 function move(e) {
@@ -925,11 +975,19 @@ function move(e) {
     if (!dx && !dy && !a.dx && !a.dy) return
     a.dy = Math.max(-a.r.y, dy)
     a.dx = Math.max(dx, -a.r.x)
-    if (selection.size === 1 && selection.values().next().value.type === 'img') {
+    const group = selection.size > 1
+    const free = e.ctrlKey || e.metaKey
+    if (group && !free) {
+      // Align the whole box to its starting position. Pull away to release.
+      const reach = Math.min(24 / scale, 9 / scale + Math.max(Math.abs(dx), Math.abs(dy)) * 0.06)
+      if (Math.abs(dx) < Math.abs(dy) && Math.abs(dx) <= reach) a.dx = 0
+      else if (Math.abs(dy) <= reach) a.dy = 0
+    }
+    if (group || selection.values().next().value.type === 'img') {
       const x = a.r.x + a.dx
-      a.dx = Math.max(-a.r.x, a.dx + snapImage(x, x + a.r.w, e.ctrlKey))
+      a.dx = Math.max(-a.r.x, a.dx + snapImage(x, x + a.r.w, free || (group && !a.dx)))
       const y = a.r.y + a.dy
-      const offset = snapRow(y, y + a.r.h, e.ctrlKey)
+      const offset = snapRow(y, y + a.r.h, free || (group && !a.dy))
       if (offset !== null && y + offset >= 0) a.dy += offset
     }
     for (const o of selection) {
@@ -953,6 +1011,7 @@ function move(e) {
   if (a.type === 'line') {
     a.points[1] = [x, y]
     a.node.setAttribute('d', 'M' + a.x + ' ' + a.y + 'L' + x + ' ' + y)
+    broadcast(a)
     return
   }
   const samples = e.getCoalescedEvents?.() || []
@@ -987,6 +1046,7 @@ function move(e) {
   if (!a.frame)
     a.frame = requestAnimationFrame(() => {
       a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, steady, a.pencilZoom))
+      broadcast(a)
       a.frame = null
     })
 }
@@ -998,6 +1058,7 @@ export function finish() {
   if (!a) return
   act = null
   if (a.o) {
+    window.dispatchEvent(new Event('inkLift'))
     cancelAnimationFrame(a.frame)
     clearTimeout(a.timer)
     a.node.remove()
