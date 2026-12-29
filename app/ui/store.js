@@ -1,3 +1,4 @@
+import { observe, record, checkClocks } from './causal.js'
 import { identify } from './identity.js'
 import { $, host, toast } from './ui.js'
 export const prefs = {
@@ -37,6 +38,7 @@ export let doc = null,
   path = '',
   error = null
 export let changeTag
+let observed
 let delay,
   prefsDelay,
   revision = 0,
@@ -130,6 +132,7 @@ export function validate(data) {
       throw Error('Invalid stroke or text.')
   }
   identify(page)
+  checkClocks(page)
   return data
 }
 function content(page, files, known) {
@@ -149,6 +152,7 @@ export async function load(id) {
   await flush()
   const data = validate(await host('read', { path: id }))
   doc = data.doc
+  observed = observe(doc)
   if (!Number.isFinite(Date.parse(doc.createdAt))) doc.createdAt = data.createdAt || null
   assets = data.assets
   path = id
@@ -179,15 +183,18 @@ export function applyRemote(data) {
   if (!doc || data.doc.id !== doc.id) throw Error('Page changed.')
   validate(data)
   doc = data.doc
+  observed = observe(doc)
   assets = data.assets
-  dirty()
+  dirty(true)
 }
 export function unload() {
-  doc = null
+  doc = observed = null
   path = ''
   assets = {}
 }
-export function dirty() {
+export function dirty(remote = false) {
+  if (doc && prefs.wifi?.self && !remote)
+    observed = record(doc, observed, prefs.wifi.self)
   window.dispatchEvent(new Event("notebookEdit"))
   changeTag = crypto.randomUUID()
   revision++

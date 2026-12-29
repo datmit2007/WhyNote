@@ -2,7 +2,7 @@ import { $, el, button, choice, toggle, host, toast, isMac } from './ui.js'
 import { prefs, remember } from './store.js'
 
 let latest, checking, installing = false, message
-const channel = 'WhyNote 1.2 · ' + (isMac ? 'Mac' : 'Windows')
+const channel = 'WhyNote 1.3 · ' + (isMac ? 'Mac' : 'Windows')
 function check(connect = false) {
   if (checking) return checking
   checking = host(connect ? 'updateConnect' : 'updateCheck').then(value => {

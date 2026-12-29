@@ -654,3 +654,11 @@ article:has(.themes) .choice {
   .syncSpeed button { flex-direction: column; gap: 3px; }
 }
 #dialogBody .speedHint { font-size: 12px; margin: 6px 4px 15px; color: var(--muted); }
+
+.syncTime:empty { display: none; }
+#syncStatus { max-width: min(300px, 40vw); }
+#syncStatus span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.syncDevices .syncAction { border-radius: 7px; }
+.syncDevices .syncAction[aria-pressed=true] { background: var(--sel); }
+.syncDevices .syncAction[aria-pressed=true] svg { color: var(--accent); }
+.syncDevices .syncAction span { white-space: nowrap; }
