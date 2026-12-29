@@ -88,6 +88,7 @@ final class DesktopServer {
                 let params = NWParameters(tls:tls)
                 params.requiredLocalEndpoint = .hostPort(host:.ipv4(ip),port:NWEndpoint.Port(rawValue:pair.port)!)
                 let service = try NWListener(using:params)
+                service.service = NWListener.Service(name: LanExchange.serviceName(pin), type: "_whynote._tcp")
                 DispatchQueue.main.async { [service] in
                     guard attempt == self.generation else { reply(nil,"Pairing cancelled."); return }
                     self.listener = service
@@ -149,8 +150,8 @@ final class DesktopServer {
                 guard clients[id] != nil, let data, data.count == count, let text = String(data:data,encoding:.utf8)
                 else { close(); return }
                 answer?(text) { result in
-                    guard let result, result.utf8.count <= 16777216 else { close(); return }
-                    let bytes = Data(result.utf8)
+                    guard let result else { close(); return }
+                    let bytes = Data((result.utf8.count <= 16777216 ? result : #"{"error":"Page too large"}"#).utf8)
                     let size = withUnsafeBytes(of:UInt32(bytes.count).bigEndian) { Data($0) }
                     client.send(content:size+bytes,completion:.contentProcessed { _ in close() })
                 }

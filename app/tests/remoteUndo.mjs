@@ -36,3 +36,12 @@ test('cached undo rejects a changed or unrelated page', () => {
   assert.throws(() => toggleStroke(page(pen('b')).items, steps[0], true))
   assert.throws(() => incomingSteps(after, { ...after, id: 'elsewhere' }))
 })
+
+test('undo skips remotely moved ink and preserves new unrelated layers after a tab switch', () => {
+  const a = pen('a'), b = pen('b'), c = pen('c')
+  rememberStrokes('exam', incomingSteps(page(), page(a,b)))
+  const after = page(c, a, { ...b, x: 42 })
+  const steps = receivedStrokes(after)
+  assert.equal(steps.length, 1)
+  assert.deepEqual(toggleStroke(after.items, steps[0], true), [c, { ...b, x:42 }])
+})

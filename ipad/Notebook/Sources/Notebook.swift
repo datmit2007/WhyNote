@@ -130,15 +130,66 @@ public final class Notebook {
         }
     }
 
+    // Keep the original path with each recoverable page. Older archives only
+    // have a filename. Never follow links or accept a path from the renderer.
+    private func deletedPages() throws -> [(file: URL, key: String, path: String, date: Date)] {
+        guard files.fileExists(atPath: deleted.path) else { return [] }
+        try rejectLink(deleted)
+        var result: [(URL, String, String, Date)] = []
+        for dir in try files.contentsOfDirectory(at: deleted, includingPropertiesForKeys: nil) {
+            guard UUID(uuidString: dir.lastPathComponent) != nil,
+                  (try? rejectLink(dir)) != nil,
+                  let entries = try? files.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+            for file in entries where file.pathExtension == "wnote" {
+                guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey]),
+                      info.isRegularFile == true, info.isSymbolicLink != true else { continue }
+                let meta = dir.appendingPathComponent(".original")
+                var path = file.deletingPathExtension().lastPathComponent
+                if (try? rejectLink(meta)) != nil, let value = try? String(contentsOf: meta, encoding: .utf8),
+                   (try? location(value)) != nil { path = value }
+                let date = (try? dir.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                result.append((file, dir.lastPathComponent, path, date))
+            }
+        }
+        return result.sorted { $0.3 > $1.3 }
+    }
+
+    private func rejectLink(_ url: URL) throws {
+        if try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+            throw NotebookError("Linked paths cannot be opened.")
+        }
+    }
+
     public func perform(_ op: String, _ message: [String: Any] = [:]) throws -> Any {
         let id = message["path"] as? String ?? ""
         let folder = message["folder"] as? Bool ?? false
         switch op {
+        case "deletedPages":
+            return try deletedPages().map { ["key": $0.key, "path": $0.path, "date": $0.date.timeIntervalSince1970 * 1000] as JSONMap }
+        case "restorePage":
+            guard let key = message["key"] as? String,
+                  let record = try deletedPages().first(where: { $0.key == key }) else {
+                throw NotebookError("This page is no longer in Recently Deleted.")
+            }
+            let target = try location(id)
+            // An independent recovery cannot accidentally inherit a live sync link.
+            let data = try read(record.file)
+            guard var doc = data["doc"] as? JSONMap, let assets = data["assets"] as? JSONMap else {
+                throw NotebookError("Invalid page.")
+            }
+            doc["id"] = UUID().uuidString
+            try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try perform("new", ["path": id, "doc": doc, "assets": assets])
+            try? files.removeItem(at: record.file)
+            try? files.removeItem(at: record.file.deletingLastPathComponent().appendingPathComponent(".original"))
+            return true
         case "list":
             var pages: [String] = [], folders: [String] = []
             try scan(notes, prefix: "", pages: &pages, folders: &folders)
             let settings = try? JSONSerialization.jsonObject(with: Data(contentsOf: preferences)) as? JSONMap
-            return ["pages": pages.sorted(), "folders": folders.sorted(), "settings": settings as Any? ?? NSNull(),
+            return ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+                    "build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "",
+                    "pages": pages.sorted(), "folders": folders.sorted(), "settings": settings as Any? ?? NSNull(),
                     "notes": "On My iPad / WhyNote / Notes", "exports": "On My iPad / WhyNote / Exports"] as JSONMap
         case "prefs":
             guard let settings = message["settings"] as? JSONMap else { throw NotebookError("Invalid preferences.") }
@@ -197,10 +248,15 @@ public final class Notebook {
                 throw NotebookError("Folder is not empty.")
             }
             try files.createDirectory(at: deleted, withIntermediateDirectories: true)
+            try rejectLink(deleted)
             let recovery = deleted.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try files.createDirectory(at: recovery, withIntermediateDirectories: false)
+            if !folder { try id.write(to: recovery.appendingPathComponent(".original"), atomically: true, encoding: .utf8) }
             try files.moveItem(at: source, to: recovery.appendingPathComponent(source.lastPathComponent))
-            versions.removeValue(forKey: id)
+            if !folder {
+                versions.removeValue(forKey: id)
+                return recovery.lastPathComponent
+            }
         default:
             throw NotebookError("Unknown notebook command.")
         }

@@ -1,14 +1,28 @@
-# WhyNote 1.3 · Windows, Mac and iPad
+# WhyNote 1.4 · Windows, Mac and iPad
 
-**[Download WhyNote 1.3 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.3.zip)** · Build 19
+**[Download WhyNote 1.4 for Windows x64](https://github.com/datmit2007/WhyNote/archive/refs/heads/windows-1.4.zip)** · Build 20
 
 Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNote.exe**. Windows requires .NET Framework 4.8 and WebView2.
 
-**Updating from 1.2 or earlier** — Close WhyNote and back up the existing folder. Copy only `WhyNote.exe`, `app/ui` and `app/lib` into that folder, replacing the matching files. Keep `Notes`, `Exports`, `app/workspace.json`, `app/paired.dat` and any `app/paired-2.dat` in place. Open the updated executable there to keep your notebook and pairing.
+**Manually updating Windows** — Close WhyNote and back up the existing folder. Copy only `WhyNote.exe`, `app/ui` and `app/lib` into that folder, replacing the matching files. Keep `Notes`, `Exports`, `app/workspace.json`, `app/paired.dat` and any `app/paired-2.dat` in place. Open the updated executable there to keep your notebook and pairing.
 
 **Mac** — On Apple silicon with macOS 15 or later, use the locally built app in `~/Applications`. To build it from source with Xcode installed, run `bash macos/build.sh` and copy `macos/.build/WhyNote.app` to that folder. This personal build uses local signing. Notes, exports, recently deleted items and settings are under `~/Library/Application Support/WhyNote`. Use Command in place of Ctrl for keyboard shortcuts.
 
 **iPad** — Open `ipad/WhyNote.xcodeproj` on a Mac, choose your signing team and iPad, and run the WhyNote scheme. Use the same signing team and bundle ID to update in place. Development builds need to be signed again when their provisioning profile expires.
+
+## Build 20 · 1.4
+
+- In **Wi-Fi**, each device shows its connection and the current page's sharing scope. Tap the paper once to dismiss this panel. The next Pencil contact writes as usual. The three speed choices, particles and lightning are still available.
+- A large page can transfer in pieces between 1.4 devices. If a connection drops, the incomplete transfer is discarded and retried. Check each receiving device before removing your original.
+- Moving a page out of a shared folder offers **Keep syncing** or **Stop syncing**. Stopping here leaves existing copies on other devices. A page and a folder with the same name can be managed independently.
+- Mac and iPad offer **Undo** immediately after deleting a page and **Settings → Library → Recently Deleted** for later recovery. A restored page has a new identity and a unique name. Share it again when ready. On Windows, open **Recycle Bin** from Library.
+- Search accepts Vietnamese names without accents. Recent unchanged pen strokes remain undoable after another device edits unrelated content. Settings and PDF preview adapt to narrow iPad windows.
+
+### Desktop updates
+
+Windows and Mac check for a higher build at launch, verify the download and restart automatically after saving. Finish writing and close any open menus or dialogs. If a save fails, the update stops. The installed version and build appear in **Settings → Library** and **Settings → Updates**. Keep the app in a writable folder. An older build can use its previous updater when the feed is published, or you can install 1.4 manually.
+
+Public updates need no account. For a private feed, **Settings → Updates → Connect GitHub** accepts a fine-grained token restricted to this repository with read-only Contents access. Writing and local sync work offline. iPad installations still use Xcode.
 
 ## Build 19
 
@@ -37,8 +51,7 @@ Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNot
 
 - Choose **Lasso select** and loop around the formula. **Center** moves the group horizontally between the left margin and writing guide, even when the guide is hidden. **Delete** removes it. Both actions support Undo.
 - Open **Wi-Fi** on either paired device. **Standard** keeps the previous pace. **Continuous** checks for changes about every third of a second. **Per stroke** sends on pen lift when a connection is available. Choose this for teaching. Faster modes use more battery and bandwidth. A busy peer or weak connection can delay delivery.
-- On Windows and Mac, open **Settings → Updates → Connect GitHub**. For this private repository, create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to WhyNote with **Contents → Read-only**. Paste it into the native prompt on each desktop. WhyNote stores it in the macOS Keychain or Windows user-protected storage. Use **Change access** to replace it if it expires. GitHub access is optional for writing and local Wi-Fi.
-- With **Check automatically** enabled, the app checks at startup and every six hours while visible. **Update now** downloads and verifies the package, saves the notebook and restarts the app. Keep the app in a writable folder. If file replacement fails, the installer attempts to restore the previous files. Keep your own backups.
+
 
 ## Changes in 1.1
 
@@ -56,11 +69,11 @@ Sign in to GitHub and extract the entire ZIP to a writable folder. Open **WhyNot
 
 ## Local Wi-Fi sync
 
-1. Update every participating device to 1.3. Keep existing pairings in place. A copy of the first existing workspace settings is kept next to the preferences as `workspace-before-1.3.json`. Back up important pages separately.
+1. Update every participating device to 1.4. Keep existing pairings in place. A copy of the first existing workspace settings is kept next to the preferences as `workspace-before-1.3.json`. Back up important pages separately.
 2. On the same private Wi-Fi, choose **Wi-Fi → Show QR code** on a computer. On iPad, choose **Scan QR code**. If a device is already paired, use **Add device** first. Keep invitations private. Pairing alone shares no pages.
 3. To use the Mac when Windows is off, pair the iPad directly with the Mac and share the desired page between them. To use the two computers when the iPad is off, choose **Add device → Show QR code → Copy invitation** on Windows. On Mac choose **Add Windows PC** or **Pair with Windows**, then **Enter Windows invitation**.
-4. Select a device, open **Share…**, choose **This page**, **This folder** or **Entire notebook**, then **Start sync**. Repeat for each desired connection. For a page to sync with any one device offline, link that page on all three pairs. Use the received page on each computer. Making a copy creates a new identity.
-5. Each device has its own editable copy. **Saved** confirms a local save. **Synced** indicates that the linked peers for the page have caught up. A paused or stopped connection affects only that pair. If two other connections still share the same page, edits can travel through them. To isolate a device, disconnect both of its links.
+4. Select a device, open **Share…** or **Manage sharing**, choose **This page**, **This folder** or **Entire notebook**, then **Start sync**. Repeat for each desired connection. For a page to sync with any one device offline, link that page on all three pairs. Use the received page on each computer. Making a copy creates a new identity.
+5. Each device has its own editable copy. **Saved** confirms a local save. **Synced** refers to the device or devices shown. Open Wi-Fi to check each connection, especially if one device is offline. A paused or stopped connection affects only that pair. If two other connections still share the same page, edits can travel through them. To isolate a device, disconnect both of its links.
 6. Keep the apps open and WhyNote visible on iPad. Independent edits merge after reconnection. If two devices change the same object differently, open **Review changes** on the indicated device. Check the copies before choosing which version to keep. A recovery page is kept locally. **Stop syncing this page** preserves the files.
 
 Use **Forget device** on both ends only when you intend to erase the pairing and its links. No account or internet connection is required to sync. See [testing and recovery](shared/README.md) for current limits.
@@ -78,7 +91,7 @@ Use **Forget device** on both ends only when you intend to erase the pairing and
 - **Ctrl+V**, drag a file into the window or use Insert image. The image appears below existing content. Images fit between the margin and the writing guide when space permits. Smaller windows keep the upper corners in view.
 - With **Pen** or **Select**, drag inside an image with the mouse to move it. Drag any corner to resize proportionally. Hold **Ctrl** to ignore snapping to guides and ruling. A stylus writes on top with Pen. Use **Alt + drag** to write on top with the mouse.
 - With **V**, select strokes, text, and images together. **Ctrl+X** cuts the selection, **Ctrl+C** copies it and **Ctrl+V** pastes it in this or another WhyNote page. Drag the pasted selection to place it.
-- **Ctrl+Z** undoes the last change. **Ctrl+Y** redoes it. History is local to the open page.
+- **Ctrl+Z** undoes the last change. **Ctrl+Y** redoes it. Recent unchanged strokes can also be undone after returning to a page during this session.
 
 ## Canvas and window
 
@@ -98,7 +111,7 @@ Use **Forget device** on both ends only when you intend to erase the pairing and
 
 ## Source
 
-The `main` branch contains all three platforms. The `windows-1.3` branch holds the ready-to-run Windows package. The `desktop-updates` branch contains only `latest.json`, `windows.zip` and `macos.zip`. Publish them together. Increase the build number on each release, set the version, and record the SHA-256 digest of each package in the corresponding manifest field. The Windows archive must contain a single WhyNote-version folder with WhyNote.exe, app/ui and app/lib. The Mac archive must contain WhyNote.app. Never include a local workspace or pairing data.
+The `main` branch contains all three platforms. The `windows-1.4` branch holds the ready-to-run Windows package. The `desktop-updates` branch contains only `latest.json`, `windows.zip` and `macos.zip`. Publish them together. Increase the build number on each release, set the version, and record the SHA-256 digest of each package in the corresponding manifest field. The Windows archive must contain a single WhyNote-version folder with WhyNote.exe, app/ui and app/lib. The Mac archive must contain WhyNote.app. Never include a local workspace or pairing data.
 
 - **app/ui/** contains the interface, drawing tools, stroke filter and PDF layout. **app/windows/** contains the C# host and file handling. Close WhyNote before running **app/windows/build.ps1** to rebuild the executable. To regenerate the icon resources after editing the mark, run **node app/windows/icon.cjs** with sharp installed before rebuilding.
 - **app/lib/** contains the WebView2 SDK runtime files and licenses for WebView2, Lucide and iA Writer Quattro. Keep personal references in **app/design/** private.

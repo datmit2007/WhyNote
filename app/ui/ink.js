@@ -1,5 +1,6 @@
 // Geometric filtering keeps the response independent of input device event rate.
 // Work in document coordinates. The live path, saved path and PDF use the same curves.
+export const steady = 'strong'
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const round = (x) => Math.round(x * 100) / 100
 function resample(raw, step) {

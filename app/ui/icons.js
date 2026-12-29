@@ -84,9 +84,6 @@ export const icons = {
   Type: '<path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/>',
   AlignCenter:
     '<path d="M4 5h16" stroke-width="1.5"/><path d="M4 11.7h16" stroke-width="2.5"/><path stroke-width="3.75" d="M4 19h16"/>',
-  Baseline: '<path d="M4 20h16"/><path d="M6 16 11.1 5.3q.9-1.9 1.8 0L18 16"/><path d="M8 12h8"/>',
-  PaintBucket:
-    '<path d="M11 7 6 2"/><path d="M18.992 12H2.041"/><path d="M21.145 18.38A3.34 3.34 0 0 1 20 16.5a3.3 3.3 0 0 1-1.145 1.88c-.575.46-.855 1.02-.855 1.595A2 2 0 0 0 20 22a2 2 0 0 0 2-2.025c0-.58-.285-1.13-.855-1.595"/><path d="m8.5 4.5 2.148-2.148a1.205 1.205 0 0 1 1.704 0l7.296 7.296a1.205 1.205 0 0 1 0 1.704l-7.592 7.592a3.615 3.615 0 0 1-5.112 0l-3.888-3.888a3.615 3.615 0 0 1 0-5.112L5.67 7.33"/>',
   AlignJustify: '<path d="M3 5h18"/><path d="M3 12h18"/><path d="M3 19h18"/>',
   Grid3X3:
     '<rect width="18" height="18" x="3" y="3" rx="3.25"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/>',

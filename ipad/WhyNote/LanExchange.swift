@@ -12,7 +12,13 @@ final class LanExchange {
     private let packet: Data
     private var reply: ((Any?, String?) -> Void)?
 
-    init(invite: String, text: String, computer: String? = nil) throws {
+    // Derive a stable service label from the public certificate fingerprint.
+    // Every route still verifies the complete pinned certificate before sending.
+    static func serviceName(_ pin: Data) -> String {
+        "WhyNote-" + pin.prefix(10).map { String(format: "%02x", $0) }.joined()
+    }
+
+    init(invite: String, text: String, computer: String? = nil, service: Bool = false) throws {
         let parts = invite.split(separator: "/", maxSplits: 1)
         let address = parts.first?.split(separator: ":") ?? []
         guard parts.count == 2, address.count == 2,
@@ -47,7 +53,10 @@ final class LanExchange {
                 target = NWEndpoint.Host(label + ".local")
             }
         }
-        connection = NWConnection(host: target, port: port, using: NWParameters(tls: tls))
+        let endpoint: NWEndpoint = service
+            ? .service(name: Self.serviceName(pin), type: "_whynote._tcp", domain: "local.", interface: nil)
+            : .hostPort(host: target, port: port)
+        connection = NWConnection(to: endpoint, using: NWParameters(tls: tls))
         let header = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
         packet = Data(code.suffix(16)) + header + body
     }

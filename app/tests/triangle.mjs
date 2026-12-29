@@ -271,3 +271,177 @@ test('legacy single-pair preferences upgrade without sharing an extra page or ac
   assert.equal(next.pages.size,1)
   assert.equal(next.pages.get(page).doc.items[0].id,'after-upgrade')
 })
+
+test('deleting a same-named page keeps both folder rules and sends future pages once', async t => {
+  const { win, pad, mac, drain } = await mesh(t)
+  await win.syncFiles.ensureFolder('Math')
+  await win.store.create('Math')
+  await win.store.create('Math/First')
+  for (const s of win.peer.sessions) {
+    s.files.settings().rules.push({ root: 'Math', keep: true })
+    await s.files.sharePage('Math', true)
+    await s.files.sharePage('Math/First', true)
+  }
+  await drain()
+  win.pages.delete('Math')
+  win.window.dispatchEvent(new CustomEvent('notebookTrash', { detail: { path: 'Math', folder: false } }))
+  await win.store.scan()
+  await win.store.create('Math/Next')
+  await win.sync(0)
+  await win.sync(1)
+  await drain()
+  for (const d of [mac, pad]) {
+    assert.deepEqual([...d.pages.keys()].sort(), ['Math', 'Math/First', 'Math/Next'])
+    assert.deepEqual(d.pages.get('Math/Next'), win.pages.get('Math/Next'))
+  }
+  for (const s of win.peer.sessions) assert.equal(s.files.settings().rules[0].root, 'Math')
+})
+
+test('private move stops both outgoing paths before either peer learns the new name', async t => {
+  const { win, mac, pad, start, drain } = await mesh(t)
+  await start()
+  const to = 'Private/Exam'
+  await win.host('move', { path: page, to })
+  win.window.dispatchEvent(new CustomEvent('stopPage', { detail: { path: page, to } }))
+  win.store.relocate(page, to, false)
+  await win.store.scan()
+  add(win, 'private')
+  add(mac, 'public')
+  await drain([1,2,0])
+  for (const d of [mac, pad]) {
+    assert.equal(d.pages.has(to), false)
+    assert.deepEqual(d.pages.get(page).doc.items.map(o => o.id), ['base','public'])
+    assert.equal(d.pages.size, 1)
+  }
+  assert.deepEqual(win.store.doc.items.map(o => o.id), ['base','private'])
+})
+
+test('a large exercise survives partial upload, lost final reply and two competing delivery paths', async t => {
+  const { win, mac, pad, drain, verify } = await mesh(t)
+  const data = { doc: pad.store.blank(), assets: { 'exam.png': 'QUJD'.repeat(4400000) } }
+  data.doc.items.push({id:'image', type:'img', x:41, y:22, w:200, h:175, file:'exam.png'})
+  await pad.store.create(page, data)
+  await share(pad,0)
+  const target = pad.targets[0]
+  let fail = 1, parts = 0
+  pad.targets[0] = { request: async text => {
+    assert.ok(Buffer.byteLength(text) <= 16777216)
+    const m = JSON.parse(text)
+    if (m.op === 'piece' && ++parts === 2) { fail++; throw Error('interrupted') }
+    const response = await target.request(text)
+    if (m.op === 'complete' && fail === 2) { fail++; throw Error('reply lost') }
+    return response
+  } }
+  await pad.sync(0)
+  assert.equal(win.pages.size,0)
+  await pad.sync(0)
+  assert.equal(fail,3)
+  assert.equal(win.pages.size,1)
+  await share(win,1)
+  await share(pad,1)
+  await drain([2,0,1])
+  await verify(['image'])
+  assert.equal(mac.pages.get(page).assets['exam.png'],data.assets['exam.png'])
+  for (const d of [pad, mac, win]) await d.store.load(page)
+  add(mac,'mac')
+  add(win,'win')
+  add(pad,'pad')
+  await drain([1,0,2])
+  await verify(['image','mac','win','pad'])
+})
+
+test('three-way teaching session with outages, background copies, delayed replies and erasures', async t => {
+  const { all, win, mac, pad, start, drain, verify, edges } = await mesh(t)
+  await start()
+  const expected = new Set(['base'])
+  for (const s of pad.peer.sessions) s.setSpeed('stroke')
+  link(mac,1).setSpeed('continuous')
+  for (let i = 0; i < 48; i++) {
+    const writer = all[i % 3]
+    const id = 's' + (7919 * i % 997)
+    add(writer, id)
+    expected.add(id)
+    if (i % 5 === 4) {
+      const victim = writer.store.doc.items[0].id
+      erase(writer, victim)
+      expected.delete(victim)
+    }
+    if (i % 8 === 0) await Promise.all(edges.map(run => run()))
+    else if (i % 4 !== 0) await edges[i % 3]()
+  }
+  await drain([2,1,0], 12)
+  await verify([...expected])
+  for (const d of [win, mac, pad]) assert.equal(d.pages.size, 1)
+})
+
+test('entire notebook delivers a new Windows exercise once after the iPad rejoins through Mac', async t => {
+  const { all, win, mac, pad, drain, verify, edges } = await mesh(t)
+  for (const [owner, slot] of [[win,0],[win,1],[mac,0]])
+    link(owner,slot).files.settings().rules.push({root:'', keep:true})
+  await drain()
+  await win.syncFiles.ensureFolder('Stats')
+  await win.store.create(page)
+  await win.store.load(page)
+  add(win,'exercise')
+  // The iPad is away. Let Mac receive the closed page, then leave Windows offline.
+  for (let i=0;i<4;i++) { await win.sync(1); await edges[2]() }
+  assert.equal(mac.pages.get(page).doc.id,win.store.doc.id)
+  assert.equal(pad.pages.size,0)
+  for (let i=0;i<4;i++) { await mac.sync(0); await edges[1]() }
+  await pad.store.load(page)
+  add(pad,'solution')
+  add(win,'hint')
+  for (let i=0;i<5;i++) {
+    await win.sync(0)
+    await Promise.all(edges.map(run => run()))
+  }
+  await drain([2,0,1])
+  await verify(['exercise','solution','hint'])
+  for (const d of all) assert.deepEqual([...d.pages.keys()], [page])
+})
+
+test('iPad rediscovers the paired Mac by service and keeps using it when address and name fail', async t => {
+  const { mac, pad } = await mesh(t)
+  const target = pad.targets[1], routes = []
+  const cfg = link(pad,1).files.settings(), identity = cfg.peer
+  assert.equal(cfg.macService, true)
+  pad.targets[1] = { request: async (text, _, name, service) => {
+    routes.push(service ? 'service' : name ? 'name' : 'address')
+    if (!service) throw Error('network changed')
+    return target.request(text)
+  }}
+  await mac.store.create('Class')
+  await share(mac,0,'Class')
+  for (let i=0;i<6;i++) await pad.sync(1)
+  assert.deepEqual(routes.slice(0,3),['address','name','service'])
+  assert.ok(routes.slice(2).every(r => r === 'service'))
+  assert.equal(cfg.route, 'service')
+  assert.equal(cfg.peer, identity)
+  assert.deepEqual(pad.pages.get('Class'), mac.pages.get('Class'))
+})
+
+test('a revision during a large Mac download discards the partial copy and delivers the latest exercise once', async t => {
+  const { mac, pad } = await mesh(t)
+  const data = { doc: mac.store.blank(), assets: { 'exam.png': 'QUJD'.repeat(4200000) } }
+  data.doc.items.push({id:'image',type:'img',x:41,y:22,w:200,h:175,file:'exam.png'})
+  await mac.store.create('Lesson', data)
+  await mac.store.load('Lesson')
+  await share(mac,0,'Lesson')
+  const target = pad.targets[1]
+  let count = 0
+  pad.targets[1] = { request: async text => {
+    const m = JSON.parse(text)
+    const response = await target.request(text)
+    assert.ok(Buffer.byteLength(response) <= 16777216)
+    if (m.op === 'readPiece' && ++count === 1) add(mac,'revision')
+    return response
+  }}
+  await pad.sync(1)
+  assert.ok(count > 0)
+  assert.equal(pad.pages.size,0)
+  for (let i=0;i<4;i++) await pad.sync(1)
+  assert.equal(pad.pages.size,1)
+  assert.deepEqual(pad.pages.get('Lesson'),mac.pages.get('Lesson'))
+  assert.equal(pad.pages.get('Lesson').doc.items[1].id,'revision')
+  assert.equal(link(pad,1).state.issues.size,0)
+})

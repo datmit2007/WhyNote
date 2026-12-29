@@ -113,7 +113,8 @@ module.exports = async ({ p, click, wait, shot, flush, go }) => {
       d = await import('./drawing.js')
     if (!Number.isFinite(Date.parse(s.doc.createdAt))) throw Error('File creation date fallback failed')
     const opts = [
-      s.prefs.smoothing,
+      (await import('./ink.js')).steady,
+      'smoothing' in s.prefs,
       s.prefs.showGuide,
       s.prefs.width,
       s.prefs.zoom,
@@ -124,7 +125,7 @@ module.exports = async ({ p, click, wait, shot, flush, go }) => {
     s.doc.paper.paper = '#201f1e'
     return opts
   })
-  assert.deepEqual(migrated, ['strong', false, 3, '100%', '#1b1b1b', '#161514'])
+  assert.deepEqual(migrated, ['strong', false, false, 3, '100%', '#1b1b1b', '#161514'])
   // Compare the exact same noisy digit samples through the production renderer.
   const result = await p.evaluate(async () => {
     const { stroke } = await import('./ink.js')

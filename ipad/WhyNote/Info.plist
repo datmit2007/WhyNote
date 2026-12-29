@@ -3,7 +3,8 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the Wi-Fi invitation shown in WhyNote on your computer.</string>
+	<string>Scan a Wi-Fi invitation or photograph an exercise for your notes.</string>
+	<key>NSBonjourServices</key><array><string>_whynote._tcp</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Sync the selected WhyNote page with your computer over local Wi-Fi.</string>
 	<key>CFBundleDevelopmentRegion</key>
@@ -48,8 +49,6 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Photograph an exercise to insert it on the page.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

@@ -49,6 +49,8 @@ func runTool(_ path: String, _ args: [String], directory: URL? = nil) throws {
 final class Updates: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     struct Release: Decodable { let build: Int; let version, macos: String }
     private var offered: Release?
+    private var downloadToken: Data?
+    private enum AccessError: Error { case unavailable }
     private var stage: URL?
     private let files = FileManager.default
     private let app = Bundle.main.bundleURL
@@ -74,34 +76,46 @@ final class Updates: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         guard answer == .alertFirstButtonReturn else { return nil }
         return Data(field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).utf8)
     }
-    private func fetch(_ file: String, token: Data, limit: Int) async throws -> Data {
-        let key = String(decoding: token, as: UTF8.self)
-        guard key.range(of: #"^[a-zA-Z0-9_]+$"#, options:.regularExpression) != nil else { throw Failure("Invalid access.") }
+    private func fetch(_ file: String, token: Data?, limit: Int) async throws -> Data {
         let url = URL(string:"https://api.github.com/repos/datmit2007/WhyNote/contents/" + file + "?ref=desktop-updates")!
         var request = URLRequest(url:url, timeoutInterval:30)
-        request.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
+        if let token {
+            let key = String(decoding: token, as: UTF8.self)
+            guard key.range(of: #"^[a-zA-Z0-9_]+$"#, options:.regularExpression) != nil else { throw Failure("Invalid access.") }
+            request.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
+        }
         request.setValue("application/vnd.github.raw+json", forHTTPHeaderField:"Accept")
         request.setValue("WhyNote-Desktop", forHTTPHeaderField:"User-Agent")
         let (data, response) = try await client.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 404 { throw AccessError.unavailable }
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= limit else {
             throw Failure("Check GitHub access and try again.")
         }
         return data
     }
     func check(_ input: Data?) async throws -> [String:Any] {
-        guard let token = try input ?? Vault.value("GitHub") else { return ["connected":false] }
-        let data = try await fetch("latest.json", token:token, limit:8192)
+        offered = nil
+        downloadToken = nil
+        var token = input
+        let data: Data
+        do { data = try await fetch("latest.json", token:token, limit:8192) }
+        catch AccessError.unavailable where input == nil {
+            guard let stored = try Vault.value("GitHub") else { return ["connected":false] }
+            token = stored
+            data = try await fetch("latest.json", token:stored, limit:8192)
+        }
         let release = try JSONDecoder().decode(Release.self, from:data)
         guard release.version.range(of:#"^\d+\.\d+(\.\d+)?$"#, options:.regularExpression) != nil,
               release.macos.count == 64 else { throw Failure("Invalid update metadata.") }
         if let input { _ = try Vault.value("GitHub", write:input) }
         let current = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? Int.max
         offered = release.build > current ? release : nil
-        return ["connected":true, "available":offered != nil, "version":release.version]
+        downloadToken = token
+        return ["connected":true, "available":offered != nil, "version":release.version, "build":release.build]
     }
     func download() async throws {
-        guard let release = offered, let token = try Vault.value("GitHub") else { throw Failure("Check again.") }
-        let data = try await fetch("macos.zip", token:token, limit:33554432)
+        guard let release = offered else { throw Failure("Check again.") }
+        let data = try await fetch("macos.zip", token:downloadToken, limit:33554432)
         stage = try Self.unpack(data, release:release, beside:app)
     }
     static func unpack(_ data: Data, release: Release, beside app: URL) throws -> URL {

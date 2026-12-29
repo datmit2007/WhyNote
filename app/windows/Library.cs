@@ -141,7 +141,9 @@ class Library {
             Scan(Notes,"",pages,folders);
             object settings=null;
             try {if(File.Exists(prefs))settings=Json().Deserialize<Map>(File.ReadAllText(prefs));} catch(ArgumentException){}
-            return new {pages,folders,settings,notes=Notes,exports=Exports};
+            return new {pages,folders,settings,notes=Notes,exports=Exports,
+                build=System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(Library).Assembly.Location).FilePrivatePart,
+                version=typeof(Library).Assembly.GetName().Version.ToString(2)};
         case "prefs":
             var bytes=Encoding.UTF8.GetBytes(Json().Serialize(m["settings"]));
             var backup = Path.Combine(root,"app","workspace-before-1.3.json");
@@ -173,7 +175,8 @@ class Library {
             if(id=="")throw new IOException("Missing name.");
             if((bool)m["folder"])Directory.Delete(PathFor(id,true),false);
             else FileSystem.DeleteFile(PathFor(id),UIOption.OnlyErrorDialogs,RecycleOption.SendToRecycleBin,UICancelOption.ThrowException);
-            versions.Remove(id);return true;
+            if(!(bool)m["folder"])versions.Remove(id);
+            return true;
         default:throw new ArgumentException("Unknown command.");
         }
     }

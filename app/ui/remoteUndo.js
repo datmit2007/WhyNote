@@ -18,20 +18,24 @@ export function incomingSteps(before, after) {
   return steps
 }
 
-// Only retain ink references for recently updated tabs. A restored page may
-// have been edited externally. Never replay a snapshot over a different file.
+// Only unchanged strokes can cross an incoming revision or a tab switch.
+// Match by identity, not position. Another device may have inserted layers
+// between two pen strokes. Never replay an entire old page over those edits.
 const recent = new Map()
 export function rememberStrokes(id, entries) {
   recent.delete(id)
-  let i = entries.length
-  while (i && entries[i - 1].stroke && entries.length - i < 80) i--
-  if (i === entries.length) return
-  recent.set(id, entries.slice(i))
+  const steps = entries.filter(s => s.stroke).slice(-80)
+  if (steps.length) recent.set(id, steps)
   if (recent.size > 8) recent.delete(recent.keys().next().value)
 }
 export function receivedStrokes(page) {
-  const steps = recent.get(page.id) || []
-  return steps.every(s => equal(page.items[s.index], s.stroke)) ? steps.slice() : []
+  const steps = recent.get(page.id)
+  if (!steps?.length) return []
+  const indices = new Map(page.items.map((o, i) => [o.id, i]))
+  return steps.flatMap(({ stroke }) => {
+    const index = indices.get(stroke.id)
+    return index !== undefined && equal(page.items[index], stroke) ? [{ stroke, index }] : []
+  })
 }
 
 export function toggleStroke(items, { stroke, index }, back) {

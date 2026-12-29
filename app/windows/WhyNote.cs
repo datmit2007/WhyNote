@@ -13,9 +13,9 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 
 [assembly: AssemblyTitle("WhyNote")]
 [assembly: AssemblyProduct("WhyNote")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.19")]
-[assembly: AssemblyInformationalVersion("1.3")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.20")]
+[assembly: AssemblyInformationalVersion("1.4")]
 
 static class Program {
     public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
@@ -289,6 +289,7 @@ class Window:Form {
                 case "close":Close();break;
                 case "exit":exiting=true;Close();return;
                 case "stay":closing=false;break;
+                case "recycle": Process.Start("explorer.exe","shell:RecycleBinFolder");break;
                 case "notes":case "exports":
                     Process.Start("explorer.exe","\""+(op=="notes"?library.Notes:library.Exports)+"\"");break;
                 case "lanName":result=Environment.MachineName;break;

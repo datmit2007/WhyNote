@@ -29,7 +29,7 @@ export async function device(ipad = false, mac = false, restart = null) {
       switch (op) {
         case 'lanName': return ipad ? 'Tablet' : 'Desktop'
         case 'lanStart': return 'test'
-        case 'lanExchange': return (env.targets[args.slot] || env.target).request(args.text, 0, args.computer)
+        case 'lanExchange': return (env.targets[args.slot] || env.target).request(args.text, 0, args.computer, args.service)
         case 'lanReply': requests.get(args.request)(args.text); requests.delete(args.request); return
         case 'lanRemember': return 'test'
         case 'lanCheckpoint':
@@ -66,7 +66,7 @@ export async function device(ipad = false, mac = false, restart = null) {
     close() { rmSync(dir, { recursive: true, force: true }); delete globalThis[name] },
   }
   const preamble = "const env=globalThis['" + name + "'],{window,document,setInterval,setTimeout}=env,Date={now:()=>env.time}\n"
-  for (const file of ['sync', 'causal', 'remoteUndo', 'identity', 'links', 'exchange', 'peer', 'syncFiles', 'store']) {
+  for (const file of ['sync', 'causal', 'remoteUndo', 'identity', 'links', 'exchange', 'transfer', 'peer', 'syncFiles', 'store']) {
     const code = readFileSync(new URL('../ui/' + file + '.js', import.meta.url), 'utf8')
     writeFileSync(join(dir, file + '.js'), (file === 'peer' ? preamble : preamble.replace(',Date={now:()=>env.time}', '')) + code)
   }

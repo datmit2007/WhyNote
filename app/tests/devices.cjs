@@ -28,6 +28,35 @@ module.exports = async ({ p, click, shot, errors }) => {
   }
   await click('#wifi')
   await shot(kind + 'Connect', area)
+  // Both a finger drag and a Pencil tap should dismiss the card without
+  // changing the viewport, leaving a dot, or trapping the next pointer ID.
+  const dismissed = await p.evaluate(async () => {
+    const draw = await import('./drawing.js'), store = await import('./store.js')
+    draw.choose('pen')
+    const canvas = draw.canvas, box = canvas.getBoundingClientRect()
+    const capture = canvas.setPointerCapture
+    canvas.setPointerCapture = () => {}
+    const n = store.doc.items.length, y = draw.view.scrollTop
+    const gesture = kind => {
+      for (const [type, dx] of [['pointerdown',0],['pointermove',35],['pointerup',42]])
+        canvas.dispatchEvent(new PointerEvent(type, {pointerType:kind, pointerId:22, bubbles:true,
+          cancelable:true, clientX:box.left+90+dx,clientY:box.top+120-dx,buttons:dx===42?0:1}))
+    }
+    const result = []
+    for (const kind of ['touch','pen']) {
+      gesture(kind)
+      result.push(document.getElementById('popup').hidden && !draw.busy() &&
+        store.doc.items.length===n && draw.view.scrollTop===y)
+      if (kind==='touch') document.getElementById('wifi').click()
+    }
+    gesture('pen')
+    result.push(store.doc.items.length===n+1)
+    draw.step(true)
+    canvas.setPointerCapture = capture
+    return result
+  })
+  assert.deepEqual(dismissed, [true,true,true])
+  await click('#wifi')
   if (kind === 'Mac') {
     await action('Pair with Windows')
     await shot(kind + 'Enter', area)
@@ -161,7 +190,7 @@ module.exports = async ({ p, click, shot, errors }) => {
   await click('#wifi')
   await p.locator('.syncDevices button').first().click()
   assert.equal(await slider.inputValue(), '0')
-  await action('Sharing scope…')
+  await action('Manage sharing')
   await shot(kind + 'Scope', '#dialog')
   assert.deepEqual(errors, [])
   console.log('PASS',kind,'device selection, per-peer pause, speed and sharing scope')

@@ -137,7 +137,7 @@ module.exports = async ({ p, wait, click, flush, errors }) => {
     for (const [mode, next] of [['Page', 'This folder'], ['Folder', 'Entire notebook'], ['Notebook']]) {
       assert.ok((await p.locator('#syncStatus').textContent()).endsWith(' · ' + mode))
       await click('#wifi')
-      await click(item('Sharing scope…'))
+      await click(item('Manage sharing'))
       assert.equal(await p.locator('#dialogBody .activeScope:disabled').count(), 1)
       assert.ok(await p.locator('#buttons .primary').isDisabled())
       if (!next) { await key('Escape'); break }
@@ -148,7 +148,36 @@ module.exports = async ({ p, wait, click, flush, errors }) => {
       await pad.sync()
       assert.equal(pad.syncFiles.byPath('Notebook/Scratchpad').remoteScope.kind, next === 'This folder' ? 'folder' : 'notebook')
     }
+    // Narrow this disposable PC's scope to the current folder. Cancel once
+    // before moving the exercise privately and check the recipient's copy.
+    await p.evaluate(async () => {
+      const s = (await import('./peer.js')).sessions[0]
+      s.files.settings().rules = [{root:'Notebook', keep:true}]
+    })
+    await pad.sync()
+    for (const label of ['Cancel', 'Stop syncing']) {
+      await hold(page('Scratchpad'))
+      await click(item('Move to'))
+      await click(item('WhyNote'))
+      await p.waitForSelector('#dialog[aria-label="Move outside the shared folder?"]')
+      await click('#buttons button:text-is("' + label + '")')
+      await p.waitForSelector('#dialog', {state:'hidden'})
+      assert.equal((await flush())[0],label === 'Cancel' ? 'Notebook/Scratchpad' : 'Scratchpad')
+    }
+    await pad.sync()
+    await pad.sync()
+    assert.ok(pad.pages.has('Notebook/Scratchpad'))
+    assert.ok(!pad.pages.has('Scratchpad'))
+    assert.ok(!pad.syncFiles.byPath('Notebook/Scratchpad'))
+    await hold('[data-note="Scratchpad"]')
+    await click(item('Rename'))
+    await p.locator('#inlineName').fill('Xác suất')
+    await key('Enter')
+    await current('Xác suất')
+    await key('Control+k')
+    await p.locator('#search').fill('xac suat')
+    assert.equal(await p.locator('#tree [data-note="Xác suất"]').count(), 1)
     assert.deepEqual(errors, [])
-    console.log('PASS: hold menus, background PDF and copy, search, history, mixed strokes, closed pages, synced Ctrl+Z / Ctrl+Y.')
+    console.log('PASS: private move, accent-free search, hold menus, background PDF and copy, search, history, mixed strokes, closed pages, synced Ctrl+Z / Ctrl+Y.')
   } finally { pad.close() }
 }

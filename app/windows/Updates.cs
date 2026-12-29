@@ -20,6 +20,7 @@ sealed class Updates {
         public string windows { get; set; }
     }
     Release offered;
+    string downloadToken;
     string stage;
     internal static string Prompt(Form owner){
         using(var f=new Form { Text="Connect GitHub", FormBorderStyle=FormBorderStyle.FixedDialog,
@@ -41,12 +42,12 @@ sealed class Updates {
         return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Access),null,DataProtectionScope.CurrentUser));
     }
     static byte[] Fetch(string file,string token,int limit){
-        if(String.IsNullOrEmpty(token) || !Regex.IsMatch(token,@"\A[A-Za-z0-9_]+\z"))throw new IOException("Check repository access.");
+        if(token!=null && !Regex.IsMatch(token,@"\A[A-Za-z0-9_]+\z"))throw new IOException("Check repository access.");
         // Older .NET Framework installs can default to pre-TLS 1.2 protocols.
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         var req=(HttpWebRequest)WebRequest.Create(Endpoint+file+"?ref=desktop-updates");
         req.AllowAutoRedirect=false;req.UserAgent="WhyNote-Desktop";req.Accept="application/vnd.github.raw+json";
-        req.Headers[HttpRequestHeader.Authorization]="Bearer "+token;
+        if(token!=null)req.Headers[HttpRequestHeader.Authorization]="Bearer "+token;
         req.Timeout=20000;req.ReadWriteTimeout=20000;
         using(var response=(HttpWebResponse)req.GetResponse())
         using(var stream=response.GetResponseStream())
@@ -62,9 +63,20 @@ sealed class Updates {
         }
     }
     internal object Check(string input){
-        var token=input??Token();
-        if(token==null)return new {connected=false};
-        var v=Library.Json().Deserialize<Release>(Encoding.UTF8.GetString(Fetch("latest.json",token,8192)));
+        offered=null;
+        downloadToken=null;
+        string token=input;
+        byte[] data;
+        try {data=Fetch("latest.json",token,8192);}
+        catch(WebException e){
+            using(var response=e.Response as HttpWebResponse){
+                if(input!=null || response==null || response.StatusCode!=HttpStatusCode.NotFound)throw;
+            }
+            token=Token();
+            if(token==null)return new {connected=false};
+            data=Fetch("latest.json",token,8192);
+        }
+        var v=Library.Json().Deserialize<Release>(Encoding.UTF8.GetString(data));
         if(v==null || !Regex.IsMatch(v.version??"", @"^\d+\.\d+(\.\d+)?$") || !Regex.IsMatch(v.windows??"", "^[a-f0-9]{64}$"))
             throw new IOException("Invalid update metadata.");
         if(input!=null){
@@ -72,7 +84,8 @@ sealed class Updates {
             File.WriteAllBytes(Access,ProtectedData.Protect(Encoding.UTF8.GetBytes(input),null,DataProtectionScope.CurrentUser));
         }
         offered=v.build>FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FilePrivatePart?v:null;
-        return new {connected=true,available=offered!=null,version=v.version};
+        downloadToken=token;
+        return new {connected=true,available=offered!=null,version=v.version,build=v.build};
     }
     internal static void Unpack(byte[] data,string digest,string root){
         using(var sha=SHA256.Create())
@@ -95,7 +108,7 @@ sealed class Updates {
     internal void Download(){
         var v=offered;
         if(v==null)throw new IOException("Check again.");
-        var data=Fetch("windows.zip",Token(),33554432);
+        var data=Fetch("windows.zip",downloadToken,33554432);
         var dir=Path.Combine(Program.Home,".WhyNote-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try{

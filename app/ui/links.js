@@ -33,7 +33,7 @@ export function moveLinks(state, from, to, folder) {
     delete link.alias
     link.tag = crypto.randomUUID()
   }
-  state.exclude = state.exclude.map(p => mapped(p, from, to, folder))
+  state.exclude = [...new Set(state.exclude.map(p => mapped(p, from, to, folder)))]
   if (folder) for (const rule of state.rules)
     if (rule.root) rule.root = rule.root === from ? to : mapped(rule.root, from, to, true)
 }
@@ -63,13 +63,16 @@ export function summary(state) {
 }
 export function plan(local, remote, active) {
   const tasks = []
+  const byID = new Map(local.map(l => [l.id, l]))
+  const seen = new Set()
   for (const peer of remote) {
-    const link = local.find(l => l.id === peer.id)
+    seen.add(peer.id)
+    const link = byID.get(peer.id)
     if (link?.problem || peer.problem) continue
     if (!link || link.synced !== link.tag || link.ack !== peer.tag || link.key !== peer.key)
       tasks.push({ link, peer })
   }
   for (const link of local)
-    if (!link.problem && !remote.some(p => p.id === link.id)) tasks.push({ link })
+    if (!link.problem && !seen.has(link.id)) tasks.push({ link })
   return tasks.sort((a, b) => Number(b.link?.path === active) - Number(a.link?.path === active))
 }

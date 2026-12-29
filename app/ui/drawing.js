@@ -4,7 +4,7 @@ import { $, el, button, segments, hide, toast, isIPad, isMac } from './ui.js'
 import { touchNavigation } from './touch.js'
 import { incomingSteps, receivedStrokes, rememberStrokes, toggleStroke } from './remoteUndo.js'
 import { equal } from './sync.js'
-import { stroke } from './ink.js'
+import { stroke, steady } from './ink.js'
 import { scrollbars } from './scrollbars.js'
 import { doc, path, prefs, assets, dirty, remember, updateStatus } from './store.js'
 export const HEAD = 104,
@@ -276,11 +276,12 @@ export function headingParts(createdAt = doc.createdAt) {
   ]
 }
 export function redrawRemote(before) {
-  if (isIPad) undo = []
-  else {
+  if (isIPad) {
+    undo = receivedStrokes(doc)
+  } else {
     undo = undo.concat(incomingSteps(before, doc)).slice(-80)
-    rememberStrokes(doc.id, undo)
   }
+  rememberStrokes(doc.id, undo)
   redo = []
   // Ordinary live ink only appends layers. Preserve existing image and
   // text nodes, and keep a teacher's selection when its objects are intact.
@@ -302,7 +303,7 @@ export function reset() {
   resetTouch?.()
   selection.clear()
   choose(tool)
-  undo = isIPad ? [] : receivedStrokes(doc)
+  undo = receivedStrokes(doc)
   redo = []
   const y = Number(prefs.positions[path]) || 0,
     x = Number(prefs.horizontal[path]) || 0
@@ -425,14 +426,15 @@ export function choose(t) {
 }
 export const canUndo = () => undo.length > 0,
   canRedo = () => redo.length > 0
-export function setRuling(k, value) {
-  if (doc.paper[k] === value) return
+export function setRuling(k, value, defaults) {
+  const next = { ...doc.paper, ...defaults, [k]: value }
+  if (equal(doc.paper, next)) return
   undo.push({ items: doc.items, paper: { ...doc.paper } })
   if (undo.length > 80) undo.shift()
-  if (!isIPad) rememberStrokes(doc.id, undo)
+  rememberStrokes(doc.id, undo)
   redo = []
-  doc.paper[k] = value
-  if (doc.paper.realign !== false) doc.items = doc.items.map((o) => (o.ruled ? align(o, doc.paper) : o))
+  doc.paper = next
+  if (['pattern', 'gap', 'realign'].includes(k) && doc.paper.realign !== false) doc.items = doc.items.map((o) => (o.ruled ? align(o, doc.paper) : o))
   selection.clear()
   paperStyle()
   redraw()
@@ -440,12 +442,12 @@ export function setRuling(k, value) {
   dirty()
 }
 function commit(items, increment = false) {
-  undo.push(doc.items)
-  if (undo.length > 80) undo.shift()
-  if (!isIPad) rememberStrokes(doc.id, undo)
-  redo = []
   if (increment) items.at(-1).id ||= crypto.randomUUID()
   else for (const item of items) item.id ||= crypto.randomUUID()
+  undo.push(increment ? { stroke: items.at(-1), index: items.length - 1 } : doc.items)
+  if (undo.length > 80) undo.shift()
+  rememberStrokes(doc.id, undo)
+  redo = []
   doc.items = items
   if (increment) {
     drawObject(items.at(-1))
@@ -460,6 +462,8 @@ export function step(back) {
   const entry = a.pop(),
     stack = back ? redo : undo
   if (entry.stroke) {
+    if (back && doc.items[entry.index]?.id !== entry.stroke.id)
+      entry.index = doc.items.findIndex(o => o.id === entry.stroke.id)
     doc.items = toggleStroke(doc.items, entry, back)
     stack.push(entry)
   } else if (Array.isArray(entry)) {
@@ -471,7 +475,7 @@ export function step(back) {
     doc.paper = entry.paper
     paperStyle()
   }
-  if (!isIPad) rememberStrokes(doc.id, undo)
+  rememberStrokes(doc.id, undo)
   selection.clear()
   redraw()
   grow(0, extent())
@@ -982,7 +986,7 @@ function move(e) {
   }
   if (!a.frame)
     a.frame = requestAnimationFrame(() => {
-      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, 'strong', a.pencilZoom))
+      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, steady, a.pencilZoom))
       a.frame = null
     })
 }
@@ -1013,7 +1017,7 @@ export function finish() {
       v = Math.max(v, j)
     }
     commit(
-      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(points, x, y, 'strong', a.pencilZoom) }],
+      [...doc.items, { ...a.o, x, y, w: u - x, h: v - y, d: stroke(points, x, y, steady, a.pencilZoom) }],
       true
     )
   } else if (a.lasso) {

@@ -89,4 +89,32 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(try library.exportPDF(pdf, name: "Example").lastPathComponent, "Example.pdf")
         XCTAssertEqual(try library.exportPDF(pdf, name: "Example").lastPathComponent, "Example (2).pdf")
     }
+
+    func testDeletingFolderPreservesSameNamedOpenFile() throws {
+        try create()
+        let id = "Notebook/Example"
+        _ = try library.perform("folder", ["path": id])
+        _ = try library.perform("trash", ["path": id, "folder": true])
+        _ = try library.perform("save", ["path": id, "doc": document, "assets": [img: NSNull()]])
+        XCTAssertNotNil(try library.perform("read", ["path": id]) as? JSONMap)
+    }
+
+    func testRecoveryNeverOverwritesOrReusesSyncIdentity() throws {
+        try create()
+        let id = "Notebook/Example"
+        let key = try XCTUnwrap(library.perform("trash", ["path": id]) as? String)
+        let records = try XCTUnwrap(library.perform("deletedPages") as? [JSONMap])
+        XCTAssertEqual(records.first?["path"] as? String, id)
+        XCTAssertEqual(records.first?["key"] as? String, key)
+        _ = try library.perform("new", ["path": id, "doc": document, "assets": [img: pixels.base64EncodedString()]])
+        XCTAssertThrowsError(try library.perform("restorePage", ["key":key, "path":id]))
+        XCTAssertThrowsError(try library.perform("restorePage", ["key":key, "path":"../over"]))
+        let copy = "Notebook/Example (2)"
+        _ = try library.perform("restorePage", ["key":key, "path":copy])
+        let restored = try XCTUnwrap(library.perform("read", ["path":copy]) as? JSONMap)
+        XCTAssertEqual((restored["assets"] as? [String:String])?[img], pixels.base64EncodedString())
+        XCTAssertNotEqual((restored["doc"] as? JSONMap)?["id"] as? String, "page-1")
+        XCTAssertEqual((try library.perform("deletedPages") as? [JSONMap])?.count, 0)
+        XCTAssertThrowsError(try library.perform("restorePage", ["key":key, "path":"Duplicate"]))
+    }
 }

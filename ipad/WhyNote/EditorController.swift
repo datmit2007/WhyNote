@@ -221,7 +221,8 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
             case "lanExchange":
                 guard let code = args["invite"] as? String, let text = args["text"] as? String
                 else { throw EditorError("Missing invitation.") }
-                try LanExchange(invite: code, text: text, computer: args["computer"] as? String).run(replyHandler)
+                try LanExchange(invite: code, text: text, computer: args["computer"] as? String,
+                                service: args["service"] as? Bool == true).run(replyHandler)
             case "lanCheckpoint":
                 guard let id = args["page"] as? String else { throw EditorError("Missing page.") }
                 background { try LanExchange.checkpoint(id, write: args["text"] as? String) }
