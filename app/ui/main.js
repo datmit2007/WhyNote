@@ -40,7 +40,6 @@ import { settled, devices, fileTask, changed as syncChanged } from './syncFiles.
 import { copySelection, pasteSelection } from './clipboard.js'
 
 let starred = false,
-  reverse = false,
   sideVisible = innerWidth > 960,
   switching = false
 const previous = [],
@@ -91,7 +90,7 @@ function reveal(id) {
 }
 let nextFolder
 function tree(draft) {
-  renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, moveMenu, moveEntry, tree }, draft)
+  renderTree({ starred, go, newPage, newFolder, rename, remove, pageMenu, moveMenu, moveEntry, tree }, draft)
 }
 function renderNav() {
   tree()
@@ -393,6 +392,21 @@ window.addEventListener('deletedPages', async () => {
     body.append(row)
   }
 })
+async function afterDelete(id, remote = false) {
+  if (id === path) unload()
+  for (const k of ['tabs', 'stars']) prefs[k] = prefs[k].filter(exists)
+  delete prefs.positions[id]
+  delete prefs.horizontal[id]
+  for (const stack of [previous, next])
+    for (let i = stack.length - 1; i >= 0; i--) if (!exists(stack[i])) stack.splice(i, 1)
+  if (!library.pages.length) {
+    await create('New page', undefined, false)
+    for (const cfg of devices()) if (!cfg.exclude.includes('New page')) cfg.exclude.push('New page')
+  }
+  if (remote && path) renderNav()
+  else await go(path || prefs.tabs.at(-1) || library.pages[0])
+  await syncPrefs()
+}
 function remove(id, folder = false) {
   const { body, submit } = modal(folder ? 'Delete empty folder' : 'Delete page')
   body.append(
@@ -402,8 +416,18 @@ function remove(id, folder = false) {
       folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad || isMac ? 'Recently Deleted?' : 'the Recycle Bin?')
     )
   )
-  if (!folder && devices().some(cfg => cfg.links.some(l => l.path === id)))
-    body.append(el('p', '', 'Sync will stop for this page. Other devices keep their copies.'))
+  const linked = devices().filter(cfg => cfg.peer && cfg.links.some(l => l.path === id))
+  let propagate = false
+  if (!folder && linked.length) {
+    propagate = true
+    const label = el('label', 'deleteEverywhere')
+    const check = el('input')
+    check.type = 'checkbox'
+    check.checked = true
+    check.onchange = () => { propagate = check.checked }
+    label.append(check, el('span', '', 'Also delete on synced devices'))
+    body.append(label, el('small', '', linked.map(c => c.name).join(', ') + ' · Applies on the next sync.'))
+  }
   if (folder && devices().some(cfg => cfg.peer && (cfg.incomingNotebook || cfg.peerFolders.includes(id) || sharedScope(cfg, id, true))))
     body.append(el('p', '', 'Remove here only. It will reappear if a shared page needs it.'))
   submit(
@@ -412,8 +436,9 @@ function remove(id, folder = false) {
       await flush()
       await settled()
       const key = await fileTask(async () => {
-        const deleted = await host('trash', { path: id, folder })
-        window.dispatchEvent(new CustomEvent('notebookTrash', { detail: { path: id, folder } }))
+        const shared = !folder && devices().flatMap(c => c.links).find(l => l.path === id)
+        const deleted = await host('trash', { path: id, folder, ...(shared ? { expectedID: shared.id } : {}) })
+        window.dispatchEvent(new CustomEvent('notebookTrash', { detail: { path: id, folder, propagate } }))
         await scan()
         return deleted
       })
@@ -422,15 +447,7 @@ function remove(id, folder = false) {
         tree()
         return
       }
-      if (id === path) unload()
-      for (const k of ['tabs', 'stars']) prefs[k] = prefs[k].filter(exists)
-      delete prefs.positions[id]
-      delete prefs.horizontal[id]
-      for (const stack of [previous, next])
-        for (let i = stack.length - 1; i >= 0; i--) if (!exists(stack[i])) stack.splice(i, 1)
-      if (!library.pages.length) await create('New page')
-      await go(path || prefs.tabs.at(-1) || library.pages[0])
-      await syncPrefs()
+      await afterDelete(id)
       if (isIPad || isMac) toast('Page deleted', 'Undo', () => restorePage({ key, path: id }))
       else toast('Page moved to Recycle Bin', 'Open', () => host('recycle'))
     },
@@ -444,6 +461,9 @@ function pageMenu(b, id, pos) {
   menu(
     b,
     [
+      [
+        'Open in new tab', () => go(id), 'Plus',
+      ],
       [
         'Rename',
         () => rename(id, false, b.querySelector('span') || undefined),
@@ -511,9 +531,14 @@ function browse() {
   if (!isIPad) add('rail', 'railDir', 'Open notes folder', 'FolderOpen', () => host('notes'))
   add('actions', 'new', 'New page · Ctrl+Enter', 'SquarePen', () => newPage())
   add('actions', 'newFolder', 'New folder', 'FolderPlus', () => newFolder())
-  add('actions', 'sort', 'Sort by name', 'ArrowDownAZ', () => {
-    reverse = !reverse
-    tree()
+  add('actions', 'sort', 'Sort pages', 'ArrowDownAZ', () => {
+    const choices = [['name', 'Name · A to Z'], ['reverse', 'Name · Z to A'],
+      ['newest', 'Date created · Newest first'], ['oldest', 'Date created · Oldest first']]
+    menu($('sort'), choices.map(([key, label]) => [label, () => {
+      prefs.sortPages = key
+      remember()
+      tree()
+    }, null, key === (prefs.sortPages || 'name')]))
   })
   add('actions', 'fold', 'Collapse / expand all', 'ChevronsDownUp', () => {
     prefs.folded = prefs.folded.length ? [] : [...library.folders]
@@ -766,7 +791,7 @@ async function start() {
     autoCheck(() => !busy() && !switching && !pendingRename && !creating && !$('inlineName') && !$('inlineText'))
   }
   setupWifi({
-    open: go, refresh: renderNav,
+    open: go, refresh: renderNav, afterDelete,
     blocked: () => document.body.inert || switching || !!pendingRename || !!creating,
   })
 }

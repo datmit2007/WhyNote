@@ -66,7 +66,7 @@ function smooth(raw, strong) {
 // A continuous, local filter for the Pencil. Average by distance travelled
 // on screen, not by sample count. A slow stroke can have many points per
 // pixel. Keep all original samples in the bend, including the tip of a hook.
-function pencilStroke(raw, strong, zoom, pair) {
+function pencilStroke(raw, strong, zoom, pair, cache) {
   const unit = 1 / Math.min(2.5, Math.max(0.4, zoom))
   const points = []
   for (let i = 0; i < raw.length; i++) {
@@ -100,8 +100,18 @@ function pencilStroke(raw, strong, zoom, pair) {
     }
     return [p[0] + dx / sum, p[1] + dy / sum]
   }
-  const guide = points.map((p, i) => !i || i === n ? p : average(i, 3.5))
+  // During one drag only the end of the path changes. Reuse samples
+  // whose full filter window (including the guide) is in the common prefix.
+  let stable = 0
+  if (cache?.points) {
+    while (stable <= n && cache.points[stable] === points[stable]) stable++
+    stable = Math.max(0, stable - 2)
+    const limit = arc[stable] - 32
+    while (stable && arc[stable] >= limit) stable--
+  }
+  const guide = points.map((p, i) => i < stable ? cache.guide[i] : !i || i === n ? p : average(i, 3.5))
   const smoothPoints = points.map((p, i) => {
+    if (i < stable) return cache.smoothPoints[i]
     if (!i || i === n) return p
     // Detect a reversal on the scale of a small hook before the wider
     // smoothing window can average both arms of the turn together.
@@ -160,7 +170,9 @@ function pencilStroke(raw, strong, zoom, pair) {
     return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
   }
   const radius = (strong ? 4.2 : 3.1) * Math.max(unit, 1.25)
+  const boundary = length[Math.max(0, stable - 1)] - radius
   const refined = smoothPoints.map((p, i) => {
+    if (length[i] < boundary) return cache.refined[i]
     const span = Math.min(length[i], length[n] - length[i], radius)
     if (!span) return p
     const turn = cosine(sample(i, -span), p, sample(i, span))
@@ -175,13 +187,14 @@ function pencilStroke(raw, strong, zoom, pair) {
     }
     return [p[0] + x, p[1] + y]
   })
-  return pencilPath(refined, pair, unit)
+  if (cache) Object.assign(cache, { points, guide, smoothPoints, refined })
+  return pencilPath(refined, pair, unit, cache)
 }
 
 // Use one smooth cubic over a long shallow span when it fits the sampled
 // path. Subdivide around fine details. This avoids hundreds of short SVG
 // stroke joins on nearly vertical lines at fractional display scales.
-function pencilPath(points, pair, unit) {
+function pencilPath(points, pair, unit, cache) {
   const n = points.length - 1
   const tangent = points.map((p, i) => {
     const a = points[i - 1] || p, b = points[i + 1] || p
@@ -220,11 +233,24 @@ function pencilPath(points, pair, unit) {
     }
     d += 'C' + pair(u) + ' ' + pair(v) + ' ' + pair(b)
   }
-  for (let i = 0; i < n; i += 96) segment(i, Math.min(n, i + 96))
+  const chunks = []
+  for (let i = 0; i < n; i += 96) {
+    const old = cache?.chunks?.[chunks.length]
+    // The end tangent uses the following point too.
+    if (old && old.end === points[i + 97]) {
+      d += old.path
+      chunks.push(old)
+      continue
+    }
+    const start = d.length
+    segment(i, Math.min(n, i + 96))
+    if (cache && i + 97 <= n) chunks.push({ end: points[i + 97], path: d.slice(start) })
+  }
+  if (cache) cache.chunks = chunks
   return d
 }
 
-export function stroke(raw, x, y, mode, pencilZoom = 0) {
+export function stroke(raw, x, y, mode, pencilZoom = 0, cache) {
   const pair = ([u, v]) => round(u - x) + ' ' + round(v - y)
   let d = 'M' + pair(raw[0])
   if (raw.length === 1) return d + 'l.1 .1'
@@ -237,7 +263,7 @@ export function stroke(raw, x, y, mode, pencilZoom = 0) {
         .map((p) => 'L' + pair(p))
         .join('')
     )
-  if (pencilZoom) return pencilStroke(raw, mode === 'strong', pencilZoom, pair)
+  if (pencilZoom) return pencilStroke(raw, mode === 'strong', pencilZoom, pair, cache)
   const points = smooth(raw, mode === 'strong')
   // Limit tangents by the adjacent segment lengths to avoid overshoot at corners.
   const tangents = points.map((p, i) => {

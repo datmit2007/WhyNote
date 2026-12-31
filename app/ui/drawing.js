@@ -104,9 +104,39 @@ function clearPreview(slot) {
   const preview = previews.get(slot)
   if (preview) {
     clearTimeout(preview.timer)
+    preview.restore?.()
     preview.node.remove()
     previews.delete(slot)
   }
+}
+// Temporary edits are visual only. A missing final packet restores the
+// last saved ink, and a confirmed revision always replaces the preview.
+function editPreview(slot, frame) {
+  const { hide, show } = frame
+  if (!Array.isArray(hide) || !Array.isArray(show) || hide.length + show.length > 2048) return
+  const key = 'edit:' + slot
+  clearPreview(key)
+  const ids = new Set(hide)
+  const hidden = []
+  const attr = 'data-erasing-' + slot
+  for (const [o, node] of nodes) if (ids.has(o.id) && o.d) {
+    node.setAttribute(attr, '')
+    hidden.push(node)
+  }
+  for (const [k, preview] of previews) if (ids.has(preview.id)) clearPreview(k)
+  const node = svg('g', { 'pointer-events': 'none', 'aria-hidden': true })
+  node.dataset.preview = slot
+  const visible = new Set(doc.items.filter(o => !ids.has(o.id)).map(o => o.id))
+  for (const item of show) if (item && !visible.has(item.id) && validInk(item)) node.append(art(item))
+  canvas.append(node)
+  previews.set(key, { node, slot, restore: () => hidden.forEach(n => n.removeAttribute(attr)),
+    timer: setTimeout(() => clearPreview(key), 2400) })
+}
+function validInk({ id, type, size, color, d, x, y }) {
+  return ['pen', 'mark', 'line'].includes(type) && typeof id === 'string' &&
+    Number.isFinite(size) && size > 0 && size <= 240 && Number.isFinite(x) && Number.isFinite(y) &&
+    /^#[0-9a-f]{6}$/i.test(color) && typeof d === 'string' && d.length <= 1048576 &&
+    /^[MLCQAZHVSTmlcqazhvst0-9eE., +\-]+$/.test(d)
 }
 window.addEventListener('remoteInk', ({ detail: { slot, frame } }) => {
   if (!frame || frame.page !== doc?.id) {
@@ -114,10 +144,26 @@ window.addEventListener('remoteInk', ({ detail: { slot, frame } }) => {
     return
   }
   const { id, type, size, color, d, x, y, fixedInk } = frame
-  if (!['pen', 'mark', 'line'].includes(type) || typeof id !== 'string' ||
-      !Number.isFinite(size) || size <= 0 || size > 200 || !Number.isFinite(x) || !Number.isFinite(y) ||
-      !/^#[0-9a-f]{6}$/i.test(color) || typeof d !== 'string' || d.length > 131072 ||
-      !/^[MLCQAZHVSTmlcqazhvst0-9eE., +\-]+$/.test(d)) return
+  const cursor = 'hover:' + slot
+  if (type !== 'hover' || !frame.visible) clearPreview(cursor)
+  if (type === 'hover') {
+    if (!frame.visible || !Number.isFinite(x) || !Number.isFinite(y)) return
+    let p = previews.get(cursor)
+    if (!p) {
+      const node = svg('circle', { fill: '#fff', stroke: '#222', 'pointer-events': 'none', 'aria-hidden': true })
+      node.dataset.preview = slot
+      canvas.append(node)
+      p = { node, slot }
+      previews.set(cursor, p)
+    }
+    p.node.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + 1 / scale + ')')
+    p.node.setAttribute('r', 4.5)
+    clearTimeout(p.timer)
+    p.timer = setTimeout(() => clearPreview(cursor), 1450)
+    return
+  }
+  if (type === 'edit') return editPreview(slot, frame)
+  if (!validInk(frame)) return
   const key = slot + ':' + id
   let preview = previews.get(key)
   if (!preview?.node.isConnected) {
@@ -137,10 +183,27 @@ window.addEventListener('remoteInk', ({ detail: { slot, frame } }) => {
   clearTimeout(preview.timer)
   preview.timer = setTimeout(() => clearPreview(key), 2400)
 })
+function previewEdit(hide, show = []) {
+  const detail = { type: 'edit', page: doc.id, hide, show }
+  window.dispatchEvent(new CustomEvent('inkPreview', { detail }))
+}
+function erasePreview(a) {
+  if (a.cut && !a.eraseFrame) {
+    a.eraseFrame = requestAnimationFrame(() => { a.eraseFrame = null; sendErase(a) })
+  } else if (!a.cut) sendErase(a)
+}
+function sendErase(a) {
+  if (a.cut) {
+    if (a.cut.cuts.size) previewEdit([...a.cut.cuts.keys()].map(o => o.id), [...a.cut.cuts.values()].flat())
+  } else if (a.erased.size !== (a.count || 0)) {
+    a.count = a.erased.size
+    previewEdit([...a.erased].map(o => o.id))
+  }
+}
 function broadcast(a) {
   const { id, color, size, type, fixedInk } = a.o
   const d = a.node.getAttribute('d')
-  if (d.length > 131072) return
+  if (d.length > 1048576) return
   const detail = { page: doc.id, id, color, size, type, fixedInk, d, x: a.shape?.x || 0, y: a.shape?.y || 0 }
   window.dispatchEvent(new CustomEvent('inkPreview', { detail }))
 }
@@ -183,6 +246,7 @@ function changed() {
   notify()
 }
 function redraw() {
+  for (const key of previews.keys()) clearPreview(key)
   canvas.replaceChildren()
   nodes.clear()
   for (const o of doc.items) drawObject(o)
@@ -288,6 +352,7 @@ function zoomBase() {
     : 1
 }
 export function layout(zoom = prefs.zoom, cy = 0, cx = 0, target = null) {
+  stopWheel()
   if (!target) resetTouch?.()
   if (!doc || !view.clientWidth) return
   $('inlineText')?.finishEdit()
@@ -339,6 +404,34 @@ export function redrawRemote(before) {
     for (const item of added) drawObject(item)
     showSelection()
     changed()
+  } else if (equal(doc.paper, before.paper)) {
+    // An erasure or undo must not decode every image on the page again.
+    // Reuse unchanged layers and insert only changed pieces in document order.
+    selection.clear()
+    const prior = new Map(before.items.map(o => [o.id, o]))
+    const keep = new Set()
+    doc.items = doc.items.map(item => {
+      const old = prior.get(item.id)
+      if (!old || !nodes.has(old) || !equal(old, item)) return item
+      keep.add(old)
+      return old
+    })
+    for (const [key, preview] of previews) if (preview.restore) clearPreview(key)
+    for (const [o, node] of nodes) if (!keep.has(o)) {
+      node.remove()
+      nodes.delete(o)
+    }
+    let anchor = null
+    for (let i = doc.items.length - 1; i >= 0; i--) {
+      const item = doc.items[i]
+      if (!nodes.has(item)) drawObject(item)
+      const node = nodes.get(item)
+      if (node.nextSibling !== anchor) canvas.insertBefore(node, anchor)
+      anchor = node
+    }
+    for (const preview of previews.values()) canvas.append(preview.node)
+    showSelection()
+    changed()
   } else {
     selection.clear()
     paperStyle()
@@ -347,6 +440,7 @@ export function redrawRemote(before) {
   grow(0, extent())
 }
 export function reset() {
+  stopWheel()
   resetTouch?.()
   selection.clear()
   choose(tool)
@@ -387,6 +481,49 @@ view.onscroll = () => {
   prefs.horizontal[path] = Math.round(view.scrollLeft / scale)
   remember()
 }
+// Keep a single target even during a burst of wheel events. A reversal
+// discards the outstanding distance on that axis.
+let wheelFrame, wheelX, wheelY, wheelEnd
+function stopWheel() {
+  cancelAnimationFrame(wheelFrame)
+  wheelFrame = null
+}
+view.addEventListener('pointerdown', stopWheel, true)
+function scrollWheel(dx, dy, mode) {
+  const x = view.scrollLeft, y = view.scrollTop
+  const direct = isIPad || matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    (!mode && !wheelFrame && Math.max(Math.abs(dx), Math.abs(dy)) < 35)
+  if (direct) {
+    stopWheel()
+    panTo(Math.max(0, x + dx), Math.max(0, y + dy))
+    return
+  }
+  const target = (current, previous, delta) =>
+    Math.max(0, (wheelFrame && (previous - current) * delta >= 0 ? previous : current) + delta)
+  wheelEnd = performance.now() + 90
+  if (dx) wheelX = target(x, wheelX, dx)
+  else if (!wheelFrame) wheelX = null
+  if (dy) wheelY = target(y, wheelY, dy)
+  else if (!wheelFrame) wheelY = null
+  if (wheelFrame) return
+  let last = performance.now()
+  function tick(now) {
+    const remainingX = (wheelX ?? view.scrollLeft) - view.scrollLeft
+    const remainingY = (wheelY ?? view.scrollTop) - view.scrollTop
+    const fraction = 1 - (Math.max(0, wheelEnd - now) / Math.max(1, wheelEnd - last)) ** 3
+    last = now
+    if (now >= wheelEnd || Math.max(Math.abs(remainingX), Math.abs(remainingY)) < 2) {
+      panTo(wheelX ?? view.scrollLeft, wheelY ?? view.scrollTop)
+      wheelFrame = null
+      return
+    }
+    const advance = d => Math.sign(d) * Math.min(Math.abs(d), Math.max(1, Math.abs(d) * fraction))
+    const x = view.scrollLeft, y = view.scrollTop
+    panTo(x + advance(remainingX), y + advance(remainingY))
+    wheelFrame = x === view.scrollLeft && y === view.scrollTop ? null : requestAnimationFrame(tick)
+  }
+  wheelFrame = requestAnimationFrame(tick)
+}
 view.onwheel = (e) => {
   if (!doc) return
   if (!e.ctrlKey) {
@@ -395,7 +532,7 @@ view.onwheel = (e) => {
     const factor = e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? view.clientHeight : 1
     const dx = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX
     const dy = e.shiftKey ? 0 : e.deltaY
-    panTo(Math.max(0, view.scrollLeft + dx * factor), Math.max(0, view.scrollTop + dy * factor))
+    scrollWheel(dx * factor, dy * factor, e.deltaMode)
     return
   }
   e.preventDefault()
@@ -506,6 +643,7 @@ export function step(back) {
   if (act) return
   const a = back ? undo : redo
   if (!a.length) return
+  const previous = doc.items
   const entry = a.pop(),
     stack = back ? redo : undo
   if (entry.stroke) {
@@ -521,6 +659,14 @@ export function step(back) {
     doc.items = entry.items
     doc.paper = entry.paper
     paperStyle()
+  }
+  const old = new Map(previous.map(o => [o.id, o]))
+  const next = new Map(doc.items.map(o => [o.id, o]))
+  const hide = previous.filter(o => o.d && next.get(o.id) !== o).map(o => o.id)
+  const show = doc.items.filter(o => o.d && old.get(o.id) !== o)
+  if (hide.length || show.length) {
+    previewEdit(hide, show)
+    window.dispatchEvent(new Event('inkLift'))
   }
   rememberStrokes(doc.id, undo)
   selection.clear()
@@ -705,7 +851,7 @@ function snapRow(top, bottom, skip) {
     if (!Number.isFinite(edge)) continue
     const line = RULE_START + Math.round((edge - RULE_START) / step) * step
     const delta = line - edge
-    if (line < 0 || Math.abs(delta) > Math.min(10 / scale, step * 0.22)) continue
+    if (line < 0 || Math.abs(delta) > Math.min(4 / scale, step * 0.1)) continue
     if (offset === null || Math.abs(delta) < Math.abs(offset)) {
       offset = delta
       guide = line
@@ -765,6 +911,21 @@ function toLocal(e) {
     round(Math.max(0, (e.clientX - r.left) / scale)),
     round(Math.max(0, (e.clientY - r.top) / scale)),
   ]
+}
+if (isIPad) {
+  let pending, scheduled
+  window.whyNoteHover = (clientX, clientY, visible) => {
+    pending = { clientX, clientY, visible }
+    if (scheduled) return
+    scheduled = requestAnimationFrame(() => {
+      scheduled = null
+      if (!doc || act) return
+      const [x, y] = toLocal(pending)
+      const visible = pending.visible && canvas.contains(document.elementFromPoint(pending.clientX, pending.clientY))
+      const detail = { type: 'hover', page: doc.id, x, y, visible }
+      window.dispatchEvent(new CustomEvent('inkPreview', { detail }))
+    })
+  }
 }
 function at(e) {
   return e.target.obj || e.target.parentElement?.obj
@@ -858,11 +1019,13 @@ function down(e) {
     if (prefs.eraser === 'partial') {
       act.cut = cutInk(doc.items, nodes, prefs.eraseWidth)
       act.cut.move(x, y)
+      erasePreview(act)
       return
     }
     act.erased = new Set()
     act.erase = strokeEraser(doc.items, nodes, scale, act.erased)
     act.erase(x, y)
+    erasePreview(act)
     return
   }
   selectionBar.hidden = true
@@ -953,9 +1116,11 @@ function move(e) {
   if (a.type === 'erase') {
     if (a.cut) {
       a.cut.move(x, y)
+      erasePreview(a)
       return
     }
     a.erase(x, y)
+    erasePreview(a)
     return
   }
   if (a.lasso) {
@@ -1045,7 +1210,7 @@ function move(e) {
   }
   if (!a.frame)
     a.frame = requestAnimationFrame(() => {
-      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, steady, a.pencilZoom))
+      a.node.setAttribute('d', stroke(inkPoints(a), 0, 0, steady, a.pencilZoom, a.cache ||= {}))
       broadcast(a)
       a.frame = null
     })
@@ -1057,6 +1222,13 @@ export function finish() {
   const a = act
   if (!a) return
   act = null
+  if (a.type === 'erase') {
+    if (a.eraseFrame) {
+      cancelAnimationFrame(a.eraseFrame)
+      sendErase(a)
+    }
+    window.dispatchEvent(new Event('inkLift'))
+  }
   if (a.o) {
     window.dispatchEvent(new Event('inkLift'))
     cancelAnimationFrame(a.frame)
@@ -1398,13 +1570,27 @@ export async function addImage(file) {
     img.src = url
     await img.decode()
     if (img.naturalWidth * img.naturalHeight > 60000000) throw Error('Image too large.')
-    const c = el('canvas')
-    c.width = img.naturalWidth
-    c.height = img.naturalHeight
-    c.getContext('2d').drawImage(img, 0, 0)
-    const ext = file.type === 'image/jpeg' ? 'jpeg' : 'png'
-    const data = c.toDataURL('image/' + ext, 0.97).split(',')[1]
-    if (!data || data.length > 42000000) throw Error('Image exceeds 32 MB.')
+    const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+    const jpeg = signature[0] === 255 && signature[1] === 216 && signature[2] === 255
+    const png = signature.join(',') === '137,80,78,71,13,10,26,10'
+    const ext = jpeg ? 'jpeg' : 'png'
+    let data
+    if (jpeg || png) {
+      if (file.size > 32 * 1024 * 1024) throw Error('Image exceeds 32 MB.')
+      data = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result.split(',')[1])
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+    } else {
+      const c = el('canvas')
+      c.width = img.naturalWidth
+      c.height = img.naturalHeight
+      c.getContext('2d').drawImage(img, 0, 0)
+      data = c.toDataURL('image/png').split(',')[1]
+    }
+    if (!data || data.length > 44739244) throw Error('Image exceeds 32 MB.')
     if (origin !== doc || view.inert) throw Error('Page changed. Paste the image again.')
     const images = new Set(doc.items.filter((o) => o.type === 'img').map((o) => o.file))
     if ([...images].reduce((n, id) => n + assets[id].length, data.length) > 139810000)
@@ -1412,7 +1598,7 @@ export async function addImage(file) {
     const y = Math.max(40, extent() + 32, view.scrollTop / scale - HEAD + 40),
       // Always leave both upper corner handles in view, even with a narrow window.
       w = Math.min(WRITE, Math.max(32, view.clientWidth / scale - 72)),
-      h = (w * c.height) / c.width
+      h = (w * img.naturalHeight) / img.naturalWidth
     if (h > 50000) throw Error('Image is too tall.')
     const x = view.scrollLeft / scale + LEFT
     const o = { type: 'img', x, y, w, h, file: crypto.randomUUID() + '.' + ext }

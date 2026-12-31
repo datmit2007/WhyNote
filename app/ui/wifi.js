@@ -20,8 +20,8 @@ function switchTo(s) {
   wifi(s)
 }
 
-const speedNames = { standard: 'Eco', stroke: 'Per stroke', instant: 'Instant' }
-const speedIcons = { standard: 'Clock', stroke: 'Refresh', instant: 'Zap' }
+const speedNames = { manual: 'Manual', standard: 'Eco', stroke: 'Per stroke', instant: 'Instant' }
+const speedIcons = { manual: 'Hand', standard: 'Clock', stroke: 'Refresh', instant: 'Zap' }
 let options, badge, openCard, pairing, renderKey
 function paint(node, key, text = '') {
   if (node.dataset.sync === key && node.textContent === text) return
@@ -66,6 +66,8 @@ function age(time) {
   if (minutes < 1) return 'Just now'
   return minutes < 60 ? minutes + ' min ago' : new Date(time).toLocaleString()
 }
+const manualPairs = () => paired().filter(s => s.syncSpeed() === 'manual')
+let hoverEnabled = false
 function refresh() {
   const { state } = session
   const cfg = settings()
@@ -81,6 +83,17 @@ function refresh() {
   const overall = attention ? 'conflict' : online.length ? 'online' :
     devices.map(deviceStatus).sort((a,b) => priorities.indexOf(a) - priorities.indexOf(b))[0] || status(null, session)
   const wifiButton = $('wifi')
+  const manual = manualPairs()
+  const sync = $('syncNow')
+  sync.hidden = !manual.length
+  sync.disabled = !manual.some(s => online.includes(s) && !s.paused() && !s.state.requested)
+  sync.setAttribute('aria-busy', String(manual.some(s => s.state.requested)))
+  const enabled = isIPad && online.some(s => !s.paused() && s.syncSpeed() === 'instant' &&
+    s.files.settings().speed?.hover && s.files.byPath(store.path))
+  if (hoverEnabled !== enabled) {
+    hoverEnabled = enabled
+    host('hoverEnabled', { enabled }).catch(() => {})
+  }
   paint(wifiButton, overall)
   wifiButton.dataset.tip = 'Wi-Fi sync · ' + labels[overall] +
     (devices.length > 1 ? ' (' + online.length + '/' + devices.length + ')' : '')
@@ -218,7 +231,11 @@ function fill(card) {
     if (!cfg.disconnected && state.phase !== 'disconnected') {
       if (!session.paused()) {
         action(card, current ? 'Manage sharing' : 'Share…', current ? 'FolderOpen' : 'FilePlus', () => scope())
-        if (cfg.links.length && state.phase === 'online') action(card, 'Sync now', 'Refresh', () => { session.now(); hide() })
+        if (cfg.links.length && state.phase === 'online') action(card, 'Sync now', 'Refresh', () => {
+          if (session.syncSpeed() === 'manual') session.syncNow()
+          else session.now()
+          hide()
+        })
       }
       if (cfg.paused || !state.remotePaused) action(card, cfg.paused ? 'Resume sync' : 'Pause sync',
         cfg.paused ? 'Play' : 'Pause', () => { cfg.paused = !cfg.paused; changed(); session.now() })
@@ -493,13 +510,13 @@ function speedControl(parent) {
   const owner = session
   const panel = el('div', 'speedPanel')
   const modes = Object.keys(speedNames)
-  const hints = ['Groups edits to save battery.', 'Sends each stroke on pen lift.',
+  const hints = ['Use Sync next to Wi-Fi to exchange changes.', 'Groups edits to save battery.', 'Sends each stroke on pen lift.',
     'Shows ink as you write. Uses more battery.']
   const title = el('div', 'speedTitle')
   const current = el('span')
   title.append(el('b', '', 'Sync speed'), current)
   const slider = el('input')
-  Object.assign(slider, { type: 'range', min: '0', max: '2', step: '1' })
+  Object.assign(slider, { type: 'range', min: '0', max: String(modes.length - 1), step: '1' })
   slider.setAttribute('aria-label', 'Sync speed')
   const rail = el('div', 'speedRail')
   const thumb = el('div', 'speedKnob')
@@ -512,16 +529,24 @@ function speedControl(parent) {
   const labels = el('div', 'syncSpeed')
   const hint = el('small', 'speedHint')
   panel.append(title, rail, labels, hint)
+  const hover = button(panel, 'Pencil hover', null, () => {
+    owner.setSpeed('instant', !owner.files.settings().speed?.hover)
+    panel.reflect()
+  })
+  hover.className = 'hoverOption'
+  hover.setAttribute('role', 'switch')
+  hover.append(el('span', 'switch'))
   parent.append(panel)
   const buttons = modes.map((mode, i) => {
     const b = button(labels, speedNames[mode], null, () => apply(i))
-    b.prepend(icon(speedIcons[mode], 14))
+    b.prepend(icon(speedIcons[mode], 12))
     return b
   })
   function display(i, fraction) {
     const mode = modes[i]
     panel.style.setProperty('--speed', fraction * 100 + '%')
-    const text = mode === 'instant' && owner.state.phase === 'online' && owner.state.supportsInk === false
+    const text = mode === 'manual' && owner.state.phase === 'online' && owner.state.compactInk === false
+      ? 'Update the other device to use Manual.' : mode === 'instant' && owner.state.phase === 'online' && owner.state.supportsInk === false
       ? 'Sending on pen lift. Update the other device for Instant.' : hints[i]
     if (hint.textContent !== text) hint.textContent = text
     if (panel.dataset.mode === mode) return
@@ -535,7 +560,11 @@ function speedControl(parent) {
   panel.reflect = () => {
     if (rail.classList.contains('dragging')) return
     const mode = owner.syncSpeed(), i = modes.indexOf(mode)
-    display(i, i / 2)
+    display(i, i / (modes.length - 1))
+    hover.hidden = mode !== 'instant' || !(isIPad || owner.state.tablet)
+    const enabled = !!owner.files.settings().speed?.hover
+    hover.setAttribute('aria-checked', String(enabled))
+    hover.lastChild.classList.toggle('on', enabled)
     if (mode === committed) return
     if (committed && mode === 'instant') discharge(panel, rail)
     else panel.querySelector('.speedFlash')?.remove()
@@ -576,6 +605,11 @@ function preferences() {
 }
 export function setupWifi(api) {
   options = api
+  const sync = button($('wifi').parentElement, 'Sync now', 'Refresh', () => {
+    for (const s of manualPairs()) if (s.state.phase === 'online') s.syncNow()
+  })
+  sync.id = 'syncNow'
+  $('wifi').before(sync)
   badge = button($('status'), 'Sync status', null, () => {
     wifi(linked(store.path)[0])
   })

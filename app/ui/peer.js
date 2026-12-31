@@ -26,7 +26,9 @@ function createSession(slot) {
   const pending = new Map()
   // One shared preference per pair. A logical clock avoids depending on
   // synchronized system clocks. Resolve simultaneous choices deterministically.
-  const modes = ['standard', 'stroke', 'instant']
+  const modes = ['manual', 'standard', 'stroke', 'instant']
+  const fastMode = () => ['stroke', 'instant'].includes(syncSpeed())
+
   function syncSpeed() {
     const value = settings().speed?.mode
     if (value === 'continuous') return 'stroke'
@@ -38,11 +40,29 @@ function createSession(slot) {
     clearTimeout(wake)
     wake = setTimeout(() => { next = 0; maintain() }, delay)
   }
-  function setSpeed(mode) {
+  // A host cannot initiate a TCP call to the tablet. Its request travels
+  // on the next control heartbeat. Only that request opens a transfer pass.
+  let request, grant
+  function syncNow() {
+    if (state.requested || syncSpeed() !== 'manual' || paused() || settings().disconnected) return
+    if (state.compactInk === false) return toast('Update the other device to use Manual.')
+    request = crypto.randomUUID()
+    state.requested = true
+    signal()
+    next = 0
+    if (running) queued = true
+    else if (client) schedule(0)
+  }
+  function clearRequest() {
+    request = grant = undefined
+    state.requested = false
+  }
+  function setSpeed(mode, hover = settings().speed?.hover === true) {
     if (mode === 'continuous') mode = 'stroke'
     const cfg = settings()
-    if (!modes.includes(mode) || syncSpeed() === mode) return
-    cfg.speed = { mode, clock: (cfg.speed?.clock || 0) + 1, device: cfg.self }
+    if (!modes.includes(mode) || (syncSpeed() === mode && hover === !!cfg.speed?.hover)) return
+    clearRequest()
+    cfg.speed = { mode, ...(hover ? { hover } : {}), clock: (cfg.speed?.clock || 0) + 1, device: cfg.self }
     changed()
     schedule(0)
   }
@@ -52,11 +72,14 @@ function createSession(slot) {
     if (!remote || !modes.includes(remote.mode) || !Number.isSafeInteger(remote.clock) ||
         remote.clock < 1 || ![cfg.peer, cfg.self].includes(remote.device)) return
     if (!local || remote.clock > local.clock || (remote.clock === local.clock && remote.device > local.device)) {
+      clearRequest()
       cfg.speed = remote
       changed()
     }
   }
   const preview = instantInk({
+    hover: () => settings()?.speed?.hover === true,
+    compact: () => state.compactInk === true,
     client,
     current() {
       const cfg = settings()
@@ -74,6 +97,10 @@ function createSession(slot) {
       return JSON.parse(raw)
     },
     render(frame) {
+      if (client && frame?.type === 'edit') {
+        if (running) queued = true
+        else schedule(0)
+      }
       window.dispatchEvent(new CustomEvent('remoteInk', { detail: { slot, frame } }))
     },
   })
@@ -82,6 +109,7 @@ function createSession(slot) {
     if (value === state.phase) return
     const old = state.phase
     state.phase = value
+    if (value !== 'online') clearRequest()
     if (value === 'online' && ['offline', 'retrying', 'waiting'].includes(old))
       toast(settings().name + ' connected')
     if ((old === 'online' && value === 'disconnected') || (value === 'offline' && lastContact > 0))
@@ -94,7 +122,7 @@ function createSession(slot) {
     phase('online')
   }
   function wire(op, args = {}) {
-    return { op, version: 3, device: settings().self, name, instant: true, multipart: true, macService: isMac, ...args }
+    return { op, grant, version: 3, device: settings().self, name, instant: true, compactInk: true, tablet: isIPad, multipart: true, macService: isMac, ...args }
   }
   function checkDevice(message) {
     if (message.version !== 3 || !message.device || typeof message.device !== 'string')
@@ -134,7 +162,8 @@ function createSession(slot) {
     let raw
     try {
       raw = await host('lanExchange', {
-        invite, text, ...(viaService ? { service: true } : useName ? { computer: settings().name } : {}),
+        invite, text, discoverMac: isIPad && op === 'hello' && settings().macService === true,
+        ...(viaService ? { service: true } : useName ? { computer: settings().name } : {}),
       })
     } catch {
       if (current !== generation) throw retry
@@ -167,6 +196,9 @@ function createSession(slot) {
   function manifest() {
     const cfg = settings()
     if (cfg.paused || cfg.disconnected) return { paused: cfg.paused, disconnected: cfg.disconnected }
+    if (syncSpeed() === 'manual' && !grant) {
+      return { speed: cfg.speed, manual: true, request, paused: true }
+    }
     // Drop queued names if sharing stopped before reconnection. Walk backward
     // so a sequence of offline renames still reaches the original folder.
     if (cfg.folderMoves.length) {
@@ -190,18 +222,26 @@ function createSession(slot) {
       notebook: cfg.rules.some(r => !r.root && r.keep),
       speed: state.supportsInk === false && syncSpeed() === 'instant'
         ? { ...cfg.speed, mode: 'stroke' } : cfg.speed,
+      grant, deletions: cfg.deletions,
       links: summary(cfg), removed: cfg.removed, folders: folders(),
       moves: cfg.folderMoves, receipts: cfg.receipts,
       // A name collision can block an incoming page before it has a link.
       problems: [...state.issues.keys()],
     }
   }
-  function readManifest(message) {
+  async function readManifest(message) {
     const cfg = settings()
     state.supportsInk = message.instant === true
-    state.remotePaused = !!message.paused
-    if (paused() || !Array.isArray(message.links)) return signal()
-    receiveSpeed(message.speed)
+    state.tablet = message.tablet === true
+    state.compactInk = message.compactInk === true
+    state.remotePaused = !!message.paused && !message.manual
+    if (!paused()) receiveSpeed(message.speed)
+    if (!client) grant = syncSpeed() === 'manual' && typeof message.grant === 'string' ? message.grant : undefined
+    if (paused() || message.manual || (syncSpeed() === 'manual' && !grant) || !Array.isArray(message.links)) {
+      signal()
+      return false
+    }
+    await files[slot].receiveDeletes(message)
     const notebook = message.notebook === true || (message.notebook === undefined &&
       message.links.some(l => l.keep && l.scope?.kind === 'notebook'))
     if (notebook !== cfg.incomingNotebook) {
@@ -246,12 +286,13 @@ function createSession(slot) {
       }
     }
     signal()
+    return true
   }
   async function fillFolders(message) {
     const cfg = settings()
     // Reconfirm the scope before offering creations queued during an outage.
     if (cfg.incomingNotebook && cfg.returnNew !== false) {
-      const pages = cfg.future.filter(e => !e.folder).slice(0, 5)
+      const pages = cfg.future.filter(e => !e.folder).slice(0, grant ? undefined : 5)
       for (const entry of pages) {
         if (paused() || cfg.disconnected || !cfg.future.includes(entry)) break
         if (store.library.pages.includes(entry.path) && !cfg.exclude.includes(entry.path)) {
@@ -286,7 +327,7 @@ function createSession(slot) {
           cfg.receipts.push(move.id)
           changed()
         }
-        for (const f of missing().slice(0, 20)) await ensureFolder(f)
+        for (const f of missing().slice(0, grant ? undefined : 20)) await ensureFolder(f)
         window.dispatchEvent(new Event('foldersUpdated'))
       })
     }
@@ -378,14 +419,26 @@ function createSession(slot) {
       challenge = null
     }
     if (message.op === 'hello') {
-      readManifest(message)
-      if (!paused()) await fillFolders(message)
+      if (grant && message.completed === grant) {
+        if (message.completed === request) {
+          clearRequest()
+          if (message.incomplete) toast('Some changes are pending. Try Sync again when both pages are idle.')
+        }
+        for (const entry of message.confirmed || []) {
+          const l = byID(entry.id)
+          if (l && l.key === entry.key && entry.ack === l.tag) {
+            l.synced = l.tag
+            l.last = state.last = Date.now()
+          }
+        }
+      }
+      if (await readManifest(message)) await fillFolders(message)
       const response = wire('hello', manifest())
       contact()
       return response
     }
     contact()
-    if (paused() || serving) throw retry
+    if (paused() || serving || (syncSpeed() === 'manual' && (!grant || grant !== message.grant))) throw retry
     if (['readPiece','piece','complete'].includes(message.op)) {
       const part = transfer.take(message, byID)
       if (!part) throw retry
@@ -495,7 +548,14 @@ function createSession(slot) {
     if (!l) {
       const data = await send('get', { page: peer.id, key: peer.key })
       if (settings().removed.includes(peer.key) || paused()) return
-      await fileTask(() => receivePage(peer, data, duplicates.has(peer.key)))
+      const count = store.library.pages.length
+      const received = await fileTask(() => receivePage(peer, data, duplicates.has(peer.key)))
+      if (grant && store.library.pages.length > count) {
+        received.ack = peer.tag
+        received.synced = received.tag
+        received.last = state.last = Date.now()
+        changed()
+      }
       return
     }
     if (l.key !== peer.key) {
@@ -578,14 +638,20 @@ function createSession(slot) {
 
   async function round() {
     const cfg = settings()
-    if (syncSpeed() !== 'standard' && state.phase === 'online' && Date.now() - lastHello < 1000 &&
+    if (fastMode() && state.phase === 'online' && Date.now() - lastHello < 1000 &&
         await uploadActive()) return
     const hello = () => send('hello', { ...manifest(), verify: true, opening: state.phase !== 'online' })
     let remote
-    try { remote = await hello() }
-    catch (e) {
-      if (!e.offline || cfg.disconnected || !cfg.name) throw e
-      remote = await hello()
+    // A paired Mac may have both a new IP and a different .local name.
+    // Exhaust the distinct routes in this pass, before the offline backoff.
+    const attempts = !cfg.name ? 1 : isIPad && cfg.macService !== false ? 3 : 2
+    for (let attempt = 1; ; attempt++) {
+      try {
+        remote = await hello()
+        break
+      } catch (e) {
+        if (!e.offline || cfg.disconnected || attempt >= attempts) throw e
+      }
     }
     checkDevice(remote)
     if (remote.challenge) {
@@ -597,25 +663,44 @@ function createSession(slot) {
     if (cfg.route !== route) { cfg.route = route; store.remember() }
     lastHello = Date.now()
     contact()
-    readManifest(remote)
+    let ready = await readManifest(remote)
     if (paused() || state.selecting) return
+    if (syncSpeed() === 'manual') {
+      if (!remote.manual) { clearRequest(); signal(); return }
+      grant = remote.request || request
+      if (!grant) return
+      remote = await hello()
+      checkDevice(remote)
+      ready = await readManifest(remote)
+      if (remote.grant !== grant) return
+    }
+    if (!ready) return
     await fillFolders(remote)
     const removed = new Set(cfg.removed)
     const offered = remote.links.filter(o => !removed.has(o.key))
     const tasks = plan(cfg.links, offered, store.path)
       .filter(({ link, peer }) => !link?.remoteIssue && !state.issues.has((link || peer).id))
-    for (const { link, peer } of tasks.slice(0, 6)) {
-      if (paused() || cfg.disconnected || state.selecting || currentAge() > 4500) break
+    const manual = grant
+    let incomplete = false
+    for (const { link, peer } of manual ? tasks : tasks.slice(0, 6)) {
+      if (paused() || cfg.disconnected || state.selecting || (!manual && currentAge() > 4500)) return
       const id = (link || peer).id
       if (state.issues.has(id)) continue
       state.busy.add(id)
       try {
-        if (syncSpeed() !== 'standard' && link?.path === store.path && peer && peer.tag === link.ack &&
+        if (fastMode() && link?.path === store.path && peer && peer.tag === link.ack &&
             peer.name === label(link) && peer.key === link.key && await uploadActive()) continue
         await syncPage(link, peer)
       }
-      catch (e) { problem(peer || link, e) }
+      catch (e) { incomplete = true; problem(peer || link, e) }
       finally { state.busy.delete(id); signal() }
+    }
+    if (manual && grant === manual) {
+      const confirmed = summary(cfg).filter(l => !l.dirty).map(({ id, key, ack }) => ({ id, key, ack }))
+      clearRequest()
+      await send('hello', { ...manifest(), completed: manual, confirmed, incomplete })
+      if (incomplete) toast('Some changes are pending. Try Sync again when both pages are idle.')
+      signal()
     }
   }
 
@@ -640,7 +725,7 @@ function createSession(slot) {
     try {
       if (!paused()) {
         const paths = scopePages(cfg, store.library.pages).filter(path => !(failedReads.get(path) > Date.now()))
-        for (const path of paths.slice(0, 5)) {
+        for (const path of paths.slice(0, syncSpeed() === 'manual' ? undefined : 5)) {
           const rule = cfg.rules.find(r => !r.root || path.startsWith(r.root + '/'))
           if (!rule || cfg.disconnected || paused() || version !== generation) break
           try {
@@ -671,11 +756,13 @@ function createSession(slot) {
         state.reason = e.message
       }
     } finally {
+      if (client) grant = undefined
+      if (request && (paused() || cfg.disconnected || state.phase !== 'online')) { clearRequest(); signal() }
       running = false
       const online = state.phase === 'online'
       const fast = online && client && !paused() && !cfg.disconnected && cfg.links.length &&
-        syncSpeed() !== 'standard' && !state.reason && version === generation
-      const delay = !fast ? (online ? 1050 : 2400) : queued ? 0 : 180
+        fastMode() && !state.reason && version === generation
+      const delay = syncSpeed() === 'manual' && online ? (queued || request ? 0 : 2800) : !fast ? (online ? 1050 : 2400) : queued ? 0 : 180
       next = Date.now() + delay
       if (queued && !online && !cfg.disconnected) next = 0
       if (fast) schedule(delay)
@@ -722,6 +809,7 @@ function createSession(slot) {
   }
   async function disconnect(forget = false) {
     const cfg = settings()
+    clearRequest()
     cfg.disconnected = true
     state.supportsInk = undefined
     transfer.clear()
@@ -742,7 +830,7 @@ function createSession(slot) {
       baseline = null
       duplicates.clear()
       pending.clear()
-      Object.assign(cfg, { future: [], incomingNotebook: false, returnNew: true, peer: null, disconnected: false, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [], hiddenFolders: [] })
+      Object.assign(cfg, { deletions: [], future: [], incomingNotebook: false, returnNew: true, peer: null, disconnected: false, name: '', paused: false, links: [], rules: [], removed: [], exclude: [], folderMoves: [], receipts: [], peerFolders: [], hiddenFolders: [] })
       phase('idle')
     }
     await store.syncPrefs()
@@ -764,7 +852,7 @@ function createSession(slot) {
       for (const id of pending.keys()) if (!byID(id)) pending.delete(id)
     })
     if (client) window.addEventListener('notebookEdit', () => {
-      if (syncSpeed() === 'standard' || state.phase !== 'online' || cfg.disconnected ||
+      if (!fastMode() || state.phase !== 'online' || cfg.disconnected ||
           paused() || !cfg.links.some(l => l.path === store.path)) return
       // Serialize in-flight sends. The trailing pass includes all newer edits.
       if (running) queued = true
@@ -791,17 +879,24 @@ function createSession(slot) {
     function resume() {
       if (!cfg.peer || cfg.disconnected) return
       next = lastHello = 0
+      // A suspended tablet couldn't poll. Give it one fresh handshake
+      // before reporting the computer offline.
+      if (isIPad && currentAge() > 5200) {
+        reconnectAt = Date.now()
+        phase('retrying')
+      }
+      if (running) queued = true
       maintain()
     }
     window.addEventListener('online', resume)
     setInterval(maintain, 500)
   }
 
-  return { slot, client, files: files[slot], setup, state, syncSpeed, setSpeed, paused, skip, resolve, now, reconnect, pair, cancelPair, disconnect }
+  return { slot, client, files: files[slot], setup, state, syncSpeed, setSpeed, syncNow, paused, skip, resolve, now, reconnect, pair, cancelPair, disconnect }
 }
 
 export const sessions = [createSession(0), createSession(1)]
-export const { state, syncSpeed, setSpeed, paused, skip, resolve, now, reconnect, pair, cancelPair, disconnect } = sessions[0]
+export const { state, syncSpeed, setSpeed, syncNow, paused, skip, resolve, now, reconnect, pair, cancelPair, disconnect } = sessions[0]
 export function setup(options) {
   for (const session of sessions) session.setup(options)
 }

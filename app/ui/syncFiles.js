@@ -66,6 +66,7 @@ function createFiles(slot) {
     // create a second copy when the page is offered by a different device.
     primary.known ||= {}
     for (const l of cfg.links) primary.known['p:' + l.id] = l.path
+    cfg.deletions ||= []
     cfg.folderMoves ||= []
     cfg.receipts ||= []
     cfg.peerFolders ||= []
@@ -114,7 +115,7 @@ function createFiles(slot) {
       moveLinks(cfg, from, to, folder)
       changed()
     })
-    window.addEventListener('notebookTrash', ({ detail: { path, folder } }) => {
+    window.addEventListener('notebookTrash', ({ detail: { path, folder, propagate } }) => {
       cfg.future = cfg.future.filter(e => e.path !== path || !!e.folder !== folder)
       if (folder) {
         cfg.rules = cfg.rules.filter(r => r.root !== path)
@@ -124,10 +125,42 @@ function createFiles(slot) {
         if (!slot) for (const [key, known] of Object.entries(primary.known))
           if (known === path) delete primary.known[key]
         const l = byPath(path)
+        if (l && propagate) cfg.deletions.push({ id: l.id, key: l.key })
         if (l) unlink(cfg, l)
       }
       changed()
     })
+  }
+  // A deletion is valid only for this exact pairing, page and share.
+  // The peer never supplies a filesystem path. Native trash checks the UUID again.
+  async function receiveDeletes(message) {
+    if (!Array.isArray(message.deletions)) return
+    const cfg = settings()
+    const removed = new Set(message.removed)
+    for (const entry of message.deletions) {
+      const link = byID(entry?.id)
+      if (!link || entry.key !== link.key || !removed.has(link.key)) continue
+      const path = link.path
+      await fileTask(async () => {
+        check(link)
+        if (store.path === path) await store.flush()
+        check(link)
+        await host('trash', { path, folder: false, expectedID: link.id })
+        window.dispatchEvent(new CustomEvent('notebookTrash', {
+          detail: { path, folder: false, propagate: true },
+        }))
+        await store.scan()
+      })
+      await hooks.afterDelete?.(path, true)
+      await store.syncPrefs()
+      toast('Deleted on ' + cfg.name + ' · ' + store.title(path))
+    }
+    // Retain offline requests until the receiver confirms the same unlink.
+    const remaining = cfg.deletions.filter(item => !removed.has(item.key))
+    if (remaining.length !== cfg.deletions.length) {
+      cfg.deletions = remaining
+      changed()
+    }
   }
   function check(link, tag) {
     if (byID(link.id) !== link || (tag && tag !== link.tag) || writing(link.path)) throw retry
@@ -321,7 +354,7 @@ function createFiles(slot) {
       cfg.rules.some(r => r.keep && (f === r.root || under(f, r.root))))
   }
 
-  return { settings, byID, byPath, initFiles, check, snapshot, write, linkPage, sharePage, ensureFolder, receiveFolderMove, renameLinked, checkpoint, history, receivePage, backup, folders }
+  return { settings, byID, byPath, initFiles, receiveDeletes, check, snapshot, write, linkPage, sharePage, ensureFolder, receiveFolderMove, renameLinked, checkpoint, history, receivePage, backup, folders }
 }
 
 export const files = [createFiles(0), createFiles(1)]
