@@ -35,10 +35,15 @@ enum PageArchive {
         return bytes
     }
 
-    static func unpack(_ archive: Archive) throws -> JSONMap {
+    static func document(_ archive: Archive) throws -> JSONMap {
         let data = try read(archive["page.json"], from: archive, limit: entryLimit)
         guard let doc = try JSONSerialization.jsonObject(with: data) as? JSONMap,
               doc["version"] as? Int == 1 else { throw NotebookError("Unsupported .wnote version.") }
+        return doc
+    }
+
+    static func unpack(_ archive: Archive) throws -> JSONMap {
+        let doc = try document(archive)
         var assets: [String: String] = [:]
         var total = 0
         for entry in archive where entry.path.hasPrefix("media/") {

@@ -319,7 +319,7 @@ article {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.choice .switch {
+.choice .switch, .hoverOption .switch {
   width: 36px;
   border: 0;
   height: 21px;
@@ -661,7 +661,7 @@ article:has(.themes) .choice {
 .speedTitle { padding: 2px 8px 0; justify-content: space-between; font-size: 12px; }
 .speedTitle span { color: var(--muted); }
 .speedRail {
-  height: 36px; margin: 0 calc(100% / 6); position: relative; cursor: pointer; touch-action: pan-y;
+  height: 36px; margin: 0 12.5%; position: relative; cursor: pointer; touch-action: pan-y;
 }
 .speedRail::before { content: ''; position: absolute; inset: 0 -12px; }
 .speedRail input {
@@ -679,10 +679,11 @@ article:has(.themes) .choice {
     color-mix(in srgb, var(--bolt) 55%, var(--surface)), color-mix(in srgb, var(--bolt) 85%, var(--surface)));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bolt) 65%, transparent);
 }
-.speedLine::after {
-  content: ''; position: absolute; top: 2px; left: calc(50% - 2.5px);
+.speedLine::before, .speedLine::after {
+  content: ''; position: absolute; top: 2px; left: calc(33.333% - 2.5px);
   width: 5px; height: 5px; border-radius: 50%; background: var(--muted);
 }
+.speedLine::after { left: calc(66.667% - 2.5px); }
 .speedPanel[data-mode=instant] .speedLine::after { background: var(--surface); opacity: .46; }
 .speedKnob {
   position: absolute; left: var(--speed); top: 50%; transform: translate(-50%, -50%);
@@ -694,7 +695,7 @@ article:has(.themes) .choice {
   background: var(--bolt);
   box-shadow: 0 0 0 2px var(--surface), 0 0 14px color-mix(in srgb,var(--bolt) 60%, transparent);
 }
-.syncSpeed button { width: calc(100% / 3); padding: 4px 0; font-size: 12px; gap: 4px; color: var(--muted); }
+.syncSpeed button { width: 25%; padding: 4px 0; font-size: 11px; gap: 3px; white-space: nowrap; color: var(--muted); }
 .syncSpeed button[aria-pressed=true], .speedPanel[data-mode=instant] .speedTitle span { color: var(--fg); }
 #popup .syncSpeed button[aria-pressed=true] svg { color: var(--bolt); }
 #popup .speedPanel .speedHint, .speedPanel .speedHint {
@@ -739,3 +740,14 @@ article:has(.themes) .choice {
   #buttons { flex-wrap: wrap; padding: 9px; gap: 6px; }
   #buttons button { min-width: 0; padding: 8px 10px; }
 }
+
+.deleteEverywhere { display: flex; gap: 8px; align-items: center; margin-block: 14px 4px; }
+.deleteEverywhere input[type=checkbox] { appearance: auto; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.deleteEverywhere + small { color: var(--muted); margin-left: 25px; }
+#popup .hoverOption { width: 100%; justify-content: space-between; font-size: 13px; }
+.hoverOption .switch { display: flex; }
+@media (prefers-reduced-motion: no-preference) {
+  #syncNow[aria-busy=true] svg { animation: syncingNow 1s linear infinite; }
+  @keyframes syncingNow { to { transform: rotate(360deg); } }
+}
+[data-erasing-0], [data-erasing-1] { visibility: hidden; }

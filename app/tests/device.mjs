@@ -36,6 +36,10 @@ export async function device(ipad = false, mac = false, restart = null) {
           if (args.text) history.set(args.page, args.text)
           return history.get(args.page) || ''
         case 'list': return { pages: [...pages.keys()], folders: [...folders] }
+        case 'trash':
+          if (args.expectedID && args.expectedID !== pages.get(p)?.doc.id) throw Error('Different page.')
+          pages.delete(p)
+          return
         case 'prefs': return
         case 'folder': folders.add(p); return
         case 'move':

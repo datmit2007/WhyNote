@@ -3,7 +3,7 @@ module.exports = async ({ p, click, shot, wait, errors }) => {
   await click('#wifi')
   await shot('WiFiSpeed', '#popup')
   await click('#popup button:has-text("Sync settings")')
-  assert.equal(await p.locator('.syncSpeed button svg').count(), 3)
+  assert.equal(await p.locator('.syncSpeed button svg').count(), 4)
   await click('.syncSpeed button:text-is("Instant")')
   await shot('Speed', '#dialog')
   await p.keyboard.press('Escape')

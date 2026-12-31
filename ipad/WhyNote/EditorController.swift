@@ -9,6 +9,14 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
     private var editor: WKWebView!
     private var notebook: Notebook!
     private let io = DispatchQueue(label: "WhyNote.files", qos: .userInitiated)
+    private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(pencilHover(_:)))
+    @objc private func pencilHover(_ gesture: UIHoverGestureRecognizer) {
+        let point = gesture.location(in: editor)
+        let visible = gesture.state == .began || gesture.state == .changed
+        editor.callAsyncJavaScript("window.whyNoteHover?.(x, y, visible)", arguments: [
+            "x": point.x, "y": point.y, "visible": visible
+        ], in: nil, in: .page, completionHandler: nil)
+    }
     private var ready = false
     private var filesToOpen: [URL] = []
     private var lastPDF: URL?
@@ -50,6 +58,10 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
         samples.delaysTouchesBegan = false
         samples.delaysTouchesEnded = false
         editor.addGestureRecognizer(samples)
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        hover.cancelsTouchesInView = false
+        hover.isEnabled = false
+        editor.addGestureRecognizer(hover)
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         view.addInteraction(pencil)
@@ -174,6 +186,9 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
                 ready = true
                 replyHandler(true, nil)
                 for _ in filesToOpen { signalOpen() }
+            case "hoverEnabled":
+                hover.isEnabled = args["enabled"] as? Bool == true
+                replyHandler(true, nil)
             case "frame":
                 frameColor(args["color"] as? String ?? "")
                 replyHandler(true, nil)

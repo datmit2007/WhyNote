@@ -3,7 +3,7 @@ import { library } from './store.js'
 
 export function versionLabel() {
   const platform = isIPad ? 'iPad' : isMac ? 'Mac' : 'Windows'
-  const installed = library.build ? library.version + ' (' + library.build + ')' : '1.4.1 (21)'
+  const installed = library.build ? library.version + ' (' + library.build + ')' : '1.4.2 (24)'
   return 'WhyNote ' + installed + ' · ' + platform
 }
 

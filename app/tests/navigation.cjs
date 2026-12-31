@@ -17,6 +17,22 @@ module.exports = async ({ p, wait, click, flush, errors }) => {
     await p.waitForFunction(n => document.querySelector('#pageTitle').innerText === n, name)
   }
   const key = k => p.keyboard.press(k)
+  await click('#sort')
+  await click(item('Newest first'))
+  await p.evaluate(async () => {
+    const store = await import('./store.js')
+    const dates = store.library.dates
+    if (!(dates['Notebook/Example'] && dates['Notebook/Scratchpad'])) throw Error('Missing creation dates')
+  })
+  await click('#sort')
+  await click(item('Z to A'))
+  assert.equal(await p.locator('#tree [data-note]').first().getAttribute('data-note'), 'Notebook/Scratchpad')
+  await click('#sort')
+  await click(item('A to Z'))
+  await hold(page('Scratchpad'))
+  await click(item('Open in new tab'))
+  await current('Scratchpad')
+  await click(page('Example'))
   await hold(page('Scratchpad'))
   await current('Example')
   await click(item('Export PDF'))

@@ -12,6 +12,7 @@ using Map = System.Collections.Generic.Dictionary<string, object>;
 
 // A .wnote is a portable ZIP. Never extract untrusted paths to disk.
 class Library {
+    readonly Dictionary<string,Tuple<long,long>> createdDates=new Dictionary<string,Tuple<long,long>>();
     public readonly string Notes, Exports;
     readonly string root;
     readonly Dictionary<string,long> versions = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
@@ -75,6 +76,15 @@ class Library {
     static byte[] Read(ZipArchiveEntry entry,long limit) {
         if(entry==null||entry.Length>limit)throw new IOException("Missing data or file too large.");
         using(var s=entry.Open())using(var ms=new MemoryStream()){s.CopyTo(ms);return ms.ToArray();}
+    }
+    string PageField(string path, string key) {
+        using(var stream=File.OpenRead(path))
+        using(var archive=new ZipArchive(stream,ZipArchiveMode.Read)){
+            var bytes=Read(archive.GetEntry("page.json"),33554432);
+            var doc=Json().Deserialize<Map>(Encoding.UTF8.GetString(bytes));
+            object value;
+            return doc.TryGetValue(key,out value) ? value as string : null;
+        }
     }
     object Unpack(Stream stream,string createdAt=null){
         using(var z=new ZipArchive(stream,ZipArchiveMode.Read)){
@@ -141,7 +151,24 @@ class Library {
             Scan(Notes,"",pages,folders);
             object settings=null;
             try {if(File.Exists(prefs))settings=Json().Deserialize<Map>(File.ReadAllText(prefs));} catch(ArgumentException){}
-            return new {pages,folders,settings,notes=Notes,exports=Exports,
+            var dates=new Dictionary<string,long>();
+            foreach(var page in pages){
+                try {
+                    string file=PathFor(page);
+                    long stamp=File.GetLastWriteTimeUtc(file).Ticks;
+                    Tuple<long,long> cached;
+                    if(createdDates.TryGetValue(file,out cached) && cached.Item1==stamp) {
+                        dates[page]=cached.Item2;
+                        continue;
+                    }
+                    DateTimeOffset created;
+                    if(!DateTimeOffset.TryParse(PageField(file,"createdAt"),out created))
+                        created=new DateTimeOffset(File.GetCreationTimeUtc(file));
+                    dates[page]=created.ToUnixTimeMilliseconds();
+                    createdDates[file]=Tuple.Create(stamp,dates[page]);
+                } catch(Exception) { /* A damaged note must not prevent browsing other pages. */ }
+            }
+            return new {pages,folders,dates,settings,notes=Notes,exports=Exports,
                 build=System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(Library).Assembly.Location).FilePrivatePart,
                 version=typeof(Library).Assembly.GetName().Version.ToString(3)};
         case "prefs":
@@ -173,6 +200,8 @@ class Library {
             return true;
         case "trash":
             if(id=="")throw new IOException("Missing name.");
+            if(m.ContainsKey("expectedID") && PageField(PathFor(id),"id")!=(string)m["expectedID"])
+                throw new IOException("The page has changed. Refresh the library.");
             if((bool)m["folder"])Directory.Delete(PathFor(id,true),false);
             else FileSystem.DeleteFile(PathFor(id),UIOption.OnlyErrorDialogs,RecycleOption.SendToRecycleBin,UICancelOption.ThrowException);
             if(!(bool)m["folder"])versions.Remove(id);

@@ -15,8 +15,17 @@ function byFolder(paths) {
   return groups
 }
 const searchKey = text => text.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replaceAll('đ', 'd')
-export function renderTree({ starred, reverse, go, newPage, newFolder, rename, remove, pageMenu, moveMenu, moveEntry, tree }, draft) {
-  const sort = (a, b) => order.compare(a, b) * (reverse ? -1 : 1)
+export function renderTree({ starred, go, newPage, newFolder, rename, remove, pageMenu, moveMenu, moveEntry, tree }, draft) {
+  const mode = prefs.sortPages
+  const names = (a, b) => order.compare(a, b) * (mode === 'reverse' ? -1 : 1)
+  const sort = (a, b) => {
+    if (mode === 'newest' || mode === 'oldest') {
+      const x = library.dates?.[a], y = library.dates?.[b]
+      if (x && y && x !== y) return (x - y) * (mode === 'newest' ? -1 : 1)
+      if (!!x !== !!y) return x ? -1 : 1
+    }
+    return names(a, b)
+  }
   const root = $('tree'),
     query = $('search').value.trim().toLowerCase(),
     foldedQuery = searchKey(query),
@@ -31,7 +40,7 @@ export function renderTree({ starred, reverse, go, newPage, newFolder, rename, r
   function branch(node, dir) {
     if (draft?.dir === dir) node.append(draft.row)
     if (!flat)
-      for (const f of (folders.get(dir) || []).sort(sort)) {
+      for (const f of (folders.get(dir) || []).sort(names)) {
         const row = el('div', 'row'),
           open = !prefs.folded.includes(f)
         row.append(icon(open ? 'ChevronDown' : 'ChevronRight', 15), el('span', '', title(f)))

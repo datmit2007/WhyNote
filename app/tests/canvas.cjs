@@ -49,7 +49,7 @@ module.exports = async ({ p, click, wait, shot, flush, go }) => {
     await v.evaluate((e) =>
       e.dispatchEvent(new WheelEvent('wheel', { shiftKey: true, deltaY: 500, cancelable: true }))
     )
-    await wait(100)
+    await p.waitForFunction(() => document.querySelector('#viewport').scrollLeft === 500)
     assert.equal(await v.evaluate((e) => e.scrollLeft), 500, 'preserve horizontal pan at ' + z)
     await v.evaluate((e) => (e.scrollLeft = 0))
   }

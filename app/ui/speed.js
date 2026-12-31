@@ -56,8 +56,8 @@ export function dragSpeed(rail, slider, thumb, preview, commit, restore) {
   function move(e) {
     if (drag?.id !== e.pointerId) return
     const pos = Math.min(drag.width, Math.max(0, e.clientX - drag.origin))
-    const index = Math.round(2 * pos / drag.width)
-    const stop = index * drag.width / 2
+    const index = Math.round(Number(slider.max) * pos / drag.width)
+    const stop = index * drag.width / Number(slider.max)
     // Ease into the nearest detent over the last 18 px, with no hard jump.
     const t = Math.min(1, Math.abs(pos - stop) / 18)
     const snapped = stop + (pos - stop) * t * (2 - t)

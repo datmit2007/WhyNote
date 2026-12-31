@@ -8,6 +8,7 @@ public final class Notebook {
     private let deleted: URL
     private let preferences: URL
     private let files = FileManager.default
+    private var createdDates = [URL: (stamp: Date, created: Double)]()
     private struct Version: Equatable {
         let modified: Date?
         let size: Int?
@@ -186,10 +187,28 @@ public final class Notebook {
         case "list":
             var pages: [String] = [], folders: [String] = []
             try scan(notes, prefix: "", pages: &pages, folders: &folders)
+            var dates = [String: Double]()
+            let iso = ISO8601DateFormatter()
+            let precise = ISO8601DateFormatter()
+            precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            for page in pages {
+                guard let url = try? location(page) else { continue }
+                let stamp = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                if let cached = createdDates[url], cached.stamp == stamp {
+                    dates[page] = cached.created
+                    continue
+                }
+                let metadata = try? PageArchive.document(Archive(url: url, accessMode: .read))
+                let text = metadata?["createdAt"] as? String ?? ""
+                let date = precise.date(from: text) ?? iso.date(from: text) ??
+                    (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate)
+                dates[page] = date.map { $0.timeIntervalSince1970 * 1000 }
+                if let stamp, let created = dates[page] { createdDates[url] = (stamp, created) }
+            }
             let settings = try? JSONSerialization.jsonObject(with: Data(contentsOf: preferences)) as? JSONMap
             return ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
                     "build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "",
-                    "pages": pages.sorted(), "folders": folders.sorted(), "settings": settings as Any? ?? NSNull(),
+                    "pages": pages.sorted(), "folders": folders.sorted(), "dates": dates, "settings": settings as Any? ?? NSNull(),
                     "notes": "On My iPad / WhyNote / Notes", "exports": "On My iPad / WhyNote / Exports"] as JSONMap
         case "prefs":
             guard let settings = message["settings"] as? JSONMap else { throw NotebookError("Invalid preferences.") }
@@ -244,6 +263,10 @@ public final class Notebook {
             }
         case "trash":
             let source = try location(id, folder: folder)
+            if let expected = message["expectedID"] as? String {
+                let doc = try PageArchive.document(Archive(url: source, accessMode: .read))
+                guard doc["id"] as? String == expected else { throw NotebookError("The page has changed.") }
+            }
             if folder, !(try files.contentsOfDirectory(atPath: source.path)).isEmpty {
                 throw NotebookError("Folder is not empty.")
             }

@@ -145,6 +145,8 @@ export async function create(id, data = { doc: blank(), assets: {} }, local = tr
   validate(data)
   await host('new', { path: id, ...content(data.doc, data.assets) })
   library.pages.push(id)
+  library.dates ||= Object.create(null)
+  library.dates[id] = Date.parse(data.doc.createdAt) || Date.now()
   if (local) window.dispatchEvent(new CustomEvent('notebookCreated', { detail: { path: id, id: data.doc.id } }))
 }
 export async function load(id) {

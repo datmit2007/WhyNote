@@ -152,3 +152,15 @@ test('a tiny deliberate double reversal in a three keeps both tips', () => {
     assert.ok(error < 0.25, String(error))
   }
 })
+
+test('incremental Pencil preview matches the full filter, including changing pointer tails', () => {
+  for (const zoom of [.55, 1, 2.5]) {
+    const cache = {}, points = []
+    for (let i=0; i<1200; i++) {
+      points.push([i*.35 + Math.sin(i/10)*5, Math.cos(i/14)*12 + Math.sin(i/33)])
+      if (i%47) continue
+      const raw = points.concat([[i*.35, i%4]])
+      assert.equal(stroke(raw,0,0,'strong',zoom,cache), stroke(raw,0,0,'strong',zoom))
+    }
+  }
+})
