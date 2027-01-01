@@ -145,7 +145,7 @@ function createFiles(slot) {
         check(link)
         if (store.path === path) await store.flush()
         check(link)
-        await host('trash', { path, folder: false, expectedID: link.id })
+        await host('trash', { path, folder: false, permanent: true, expectedID: link.id })
         window.dispatchEvent(new CustomEvent('notebookTrash', {
           detail: { path, folder: false, propagate: true },
         }))

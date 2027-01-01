@@ -487,11 +487,12 @@ nav .break {
   cursor: crosshair;
   shape-rendering: geometricPrecision;
 }
-#canvas[data-tool='select'] [data-ink],
-#canvas[data-tool='pen'] image {
+#canvas[data-tool='select'] [data-ink] { cursor: pointer; }
+#canvas[data-tool='hand'] [data-ink] {
   cursor: move;
 }
 #canvas image {
+  image-rendering: optimizeQuality;
   user-select: none;
   -webkit-user-drag: none;
 }
