@@ -116,6 +116,7 @@ async function test() {
     assert.equal(await p.locator('#zoom').innerText(), '100%')
     assert.equal(await p.locator('#canvas image').getAttribute('width'), '1014')
     assert.equal((await p.locator('#canvas image').boundingBox()).width, 1014)
+    if (process.env.WHYNOTE_AUTOMATIC) return await require('./automatic.cjs')({p,click,wait,shot,flush,errors})
     if (process.env.WHYNOTE_DEVICES)
       return await require('./devices.cjs')({ p, click, shot, errors })
     if (process.env.WHYNOTE_RELEASE)
@@ -228,6 +229,8 @@ async function test() {
     await editor.fill('Tiếng Việt · độ lệch chuẩn')
     await p.mouse.click(canvas.x + 30, canvas.y + 210)
     assert.equal(await p.locator('#canvas text tspan').count(), 1)
+    await click('#select')
+    await p.mouse.click(canvas.x + 41, canvas.y + 320)
     // Synthetic paste tests the event handler without touching the Windows clipboard.
     await p.evaluate(async () => {
       const c = document.createElement('canvas')
@@ -253,6 +256,8 @@ async function test() {
     await shot('Inserted')
     const image = p.locator('#canvas image')
     const bounds = () => image.boundingBox()
+    const pasted = await p.evaluate(async () => (await import('./store.js')).doc.items.at(-1))
+    assert.ok(Math.abs(pasted.x - 41) < 1 && Math.abs(pasted.y - 320) < 1)
     const gesture = async (id, dx, dy, free = dx < 0 || id !== 'handle') => {
       const hit = await p.locator('#' + id).boundingBox()
       const x = hit.x + hit.width / 2 - canvas.x,
@@ -341,16 +346,17 @@ async function test() {
       assert.ok(Math.abs(result.width - prev.width + 50) < 1, id)
       assert.ok(Math.abs(result.height / result.width - 0.24) < 0.001)
     }
-    await click('#pen')
+    await click('#hand')
     await drag(260, 110, 320, 130)
     assert.ok((await bounds()).x > before.x + 180)
     await shot('Resized')
+    await click('#pen')
     await p.keyboard.down('Alt')
     await drag(320, 130, 380, 155)
     await p.keyboard.up('Alt')
     assert.equal((await flush())[1].at(-1), 'pen')
     await p.keyboard.press('Control+z')
-    // Mouse movement changes image placement. A pen starts ink at the same point.
+    // A Pencil starts ink on the same image without moving it.
     const photo = await bounds()
     const penInput = await p.context().newCDPSession(p)
     for (const [type, n] of [

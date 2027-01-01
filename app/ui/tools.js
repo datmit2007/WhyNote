@@ -120,7 +120,7 @@ export function settings(start = 'Appearance') {
       if (isIPad) {
         choice(area, 'Write', 'Write on the page or an image. Double-tap Apple Pencil to switch between the eraser and your previous tool.')
         choice(area, 'Navigate', 'Swipe to pan. Pinch to zoom, or double-tap to zoom in and back out.')
-        choice(area, 'Move an image', 'In Select, drag with a finger or Apple Pencil. Pull a corner to resize.')
+        choice(area, 'Move an image', 'Select first, then drag. Use Hand to move an object directly.')
       } else {
         choice(area, 'Move an image', 'Drag to move or pull a corner to resize. Hold Ctrl to ignore guides.')
         choice(area, 'Write over an image', 'Use a stylus or hold Alt while drawing with the mouse.')
@@ -164,9 +164,6 @@ export function settings(start = 'Appearance') {
       updatePanel(area)
     } else if (key === 'Library') {
       const notes = choice(area, 'Notes', library.notes)
-      const deleted = isIPad || isMac
-      button(choice(area, deleted ? 'Recently Deleted' : 'Recycle Bin'), 'Open', null, () =>
-        deleted ? window.dispatchEvent(new Event('deletedPages')) : host('recycle'))
       const exports = choice(area, 'PDF exports', library.exports)
       if (!isIPad) {
         button(notes, 'Open folder', null, () => host('notes'))
@@ -232,6 +229,10 @@ function eraserOptions(p) {
   segments(p, { stroke: 'Whole stroke', partial: 'Partial' }, prefs.eraser, mode => {
     select(mode)
     popup($('erase'), eraserOptions)
+  })
+  toggle(choice(p, 'Return to pen after erasing'), !!prefs.returnToPen, value => {
+    prefs.returnToPen = value
+    remember()
   })
   if (prefs.eraser !== 'partial') return
   p.append(el('hr'), el('small', '', 'Partial eraser size'))
@@ -307,7 +308,7 @@ export function tools() {
   group()
   for (const [type, label, symbol] of [
     ['hand', 'Pan · Space', 'Hand'],
-    ['select', 'Select and move · V', 'MousePointer2'],
+    ['select', 'Select · V', 'MousePointer2'],
     ['pen', 'Pen · P', 'PenTool'],
     ['mark', 'Highlight · H', 'Highlighter'],
     ['erase', 'Eraser · E', 'Eraser'],
@@ -317,7 +318,7 @@ export function tools() {
     const fill =
       type === 'select'
         ? p => options(p, [
-            ['Select and move', () => choose('select'), 'MousePointer2', tool === 'select', 'V'],
+            ['Select', () => choose('select'), 'MousePointer2', tool === 'select', 'V'],
             ['Lasso select', () => choose('lasso'), 'Lasso', tool === 'lasso', 'Q'],
           ])
         : type === 'text'
@@ -350,7 +351,7 @@ export function tools() {
     if ($('inlineText')) e.preventDefault()
   }
   group()
-  add('image', 'Insert image · Ctrl+V', 'ImagePlus', () => $('addImage').click())
+  add('image', 'Insert image or PDF · Ctrl+V', 'ImagePlus', () => $('addImage').click())
   add('paperOptions', 'Paper', 'NotebookPen', null, (p) =>
     options(p, [
       ...Object.entries(patterns).map(([k, n], i) => [
@@ -418,7 +419,7 @@ export function tools() {
     if (select.dataset.lasso !== String(lasso)) {
       select.dataset.lasso = lasso
       select.replaceChildren(icon(lasso ? 'Lasso' : 'MousePointer2', 17))
-      select.dataset.tip = lasso ? 'Lasso select · Q' : 'Select and move · V'
+      select.dataset.tip = lasso ? 'Lasso select · Q' : 'Select · V'
       select.setAttribute('aria-label', select.dataset.tip)
     }
     for (const b of nav.querySelectorAll('[data-mode]')) {

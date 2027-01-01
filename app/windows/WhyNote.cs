@@ -13,9 +13,9 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 
 [assembly: AssemblyTitle("WhyNote")]
 [assembly: AssemblyProduct("WhyNote")]
-[assembly: AssemblyVersion("1.4.2.0")]
-[assembly: AssemblyFileVersion("1.4.2.24")]
-[assembly: AssemblyInformationalVersion("1.4.2")]
+[assembly: AssemblyVersion("1.4.3.0")]
+[assembly: AssemblyFileVersion("1.4.3.25")]
+[assembly: AssemblyInformationalVersion("1.4.3")]
 
 static class Program {
     public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;

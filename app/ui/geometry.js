@@ -291,6 +291,7 @@ export function encircled(points, items, nodes) {
   const inside = (x, y) => ctx.isPointInPath(loop, x, y, 'evenodd')
   return items.filter(o => {
     if (o.x > right || o.y > bottom || o.x + o.w < left || o.y + o.h < top) return false
+    if (o.type === 'img' && left >= o.x && top >= o.y && right <= o.x + o.w && bottom <= o.y + o.h) return false
     if (!o.d) {
       let hits = 0
       for (const i of [0.15, 0.5, 0.85]) for (const j of [0.15, 0.5, 0.85])

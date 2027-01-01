@@ -3,7 +3,7 @@ import VisionKit
 import WebKit
 import WhyNoteFiles
 
-final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+final class EditorController: UIViewController, UIScrollViewDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     private var tabletInvite: TabletInvitation?
     private var scanReply: ((Any?, String?) -> Void)?
     private var editor: WKWebView!
@@ -45,6 +45,13 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
         editor.navigationDelegate = self
         editor.isOpaque = false
         editor.scrollView.bounces = false
+        editor.scrollView.scrollsToTop = false
+        // Relay UIKit's status-bar tap to the nested HTML viewport.
+        let topTap = UIScrollView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        topTap.contentSize = CGSize(width: 1, height: 8)
+        topTap.contentOffset.y = 4
+        topTap.delegate = self
+        view.addSubview(topTap)
         editor.scrollView.showsVerticalScrollIndicator = false
         editor.scrollView.showsHorizontalScrollIndicator = false
         editor.scrollView.contentInsetAdjustmentBehavior = .never
@@ -73,6 +80,11 @@ final class EditorController: UIViewController, WKNavigationDelegate, WKScriptMe
             editor.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
         editor.load(URLRequest(url: EditorResources.start))
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        editor.evaluateJavaScript("window.dispatchEvent(new Event('pageTop')); void 0")
+        return false
     }
 
     private func showStartupError(_ message: String) {

@@ -203,6 +203,7 @@ class Library {
             if(m.ContainsKey("expectedID") && PageField(PathFor(id),"id")!=(string)m["expectedID"])
                 throw new IOException("The page has changed. Refresh the library.");
             if((bool)m["folder"])Directory.Delete(PathFor(id,true),false);
+            else if(m.ContainsKey("permanent") && (bool)m["permanent"]) File.Delete(PathFor(id));
             else FileSystem.DeleteFile(PathFor(id),UIOption.OnlyErrorDialogs,RecycleOption.SendToRecycleBin,UICancelOption.ThrowException);
             if(!(bool)m["folder"])versions.Remove(id);
             return true;

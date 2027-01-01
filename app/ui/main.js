@@ -359,39 +359,6 @@ function star(id) {
   renderNav()
   remember()
 }
-async function restorePage(record) {
-  try {
-    await settled()
-    const id = uniqueRecovery(record.path)
-    await fileTask(async () => {
-      await host('restorePage', { key: record.key, path: id })
-      for (const cfg of devices()) if (!cfg.exclude.includes(id)) cfg.exclude.push(id)
-      syncChanged()
-      await syncPrefs()
-      await scan()
-    })
-    $('dialog').close()
-    reveal(id)
-    await go(id)
-    toast('Restored locally · ' + id)
-  } catch (e) { toast(e.message) }
-}
-function uniqueRecovery(id) {
-  return exists(id) ? uniquePath(id, library.pages) : id
-}
-window.addEventListener('deletedPages', async () => {
-  const { body } = modal('Recently Deleted')
-  const records = await host('deletedPages')
-  body.append(el('p', '', records.length ? 'Restore a local copy. Existing pages stay in place.' : 'No deleted pages.'))
-  for (const item of records) {
-    const row = el('div', 'choice')
-    const caption = el('span', '', item.path)
-    caption.append(el('small', '', new Date(item.date).toLocaleString()))
-    row.append(caption)
-    button(row, 'Restore', null, () => restorePage(item))
-    body.append(row)
-  }
-})
 async function afterDelete(id, remote = false) {
   if (id === path) unload()
   for (const k of ['tabs', 'stars']) prefs[k] = prefs[k].filter(exists)
@@ -413,7 +380,7 @@ function remove(id, folder = false) {
     el(
       'p',
       '',
-      folder ? 'Delete empty folder “' + id + '”?' : 'Move “' + id + '.wnote” to ' + (isIPad || isMac ? 'Recently Deleted?' : 'the Recycle Bin?')
+      folder ? 'Delete empty folder “' + id + '”?' : 'Permanently delete “' + id + '.wnote”? This cannot be undone.'
     )
   )
   const linked = devices().filter(cfg => cfg.peer && cfg.links.some(l => l.path === id))
@@ -435,12 +402,11 @@ function remove(id, folder = false) {
     async () => {
       await flush()
       await settled()
-      const key = await fileTask(async () => {
+      await fileTask(async () => {
         const shared = !folder && devices().flatMap(c => c.links).find(l => l.path === id)
-        const deleted = await host('trash', { path: id, folder, ...(shared ? { expectedID: shared.id } : {}) })
+        await host('trash', { path: id, folder, permanent: true, ...(shared ? { expectedID: shared.id } : {}) })
         window.dispatchEvent(new CustomEvent('notebookTrash', { detail: { path: id, folder, propagate } }))
         await scan()
-        return deleted
       })
       if (folder) {
         await syncPrefs()
@@ -448,8 +414,7 @@ function remove(id, folder = false) {
         return
       }
       await afterDelete(id)
-      if (isIPad || isMac) toast('Page deleted', 'Undo', () => restorePage({ key, path: id }))
-      else toast('Page moved to Recycle Bin', 'Open', () => host('recycle'))
+      toast('Page deleted')
     },
     true
   )
@@ -489,7 +454,7 @@ function pageMenu(b, id, pos) {
         await host('sharePage', { path: id })
       }, 'FileDown']] : []),
       ...(id === path && innerWidth <= 960 ? [
-        ['Insert image', () => $('addImage').click(), 'ImagePlus'],
+        ['Insert image or PDF', () => $('addImage').click(), 'ImagePlus'],
         ['Paper settings…', () => settings('Paper'), 'NotebookPen'],
       ] : []),
       ['Export PDF', () => exportPage(id), 'FileDown'],
@@ -524,8 +489,8 @@ function browse() {
     starred = !starred
     tree()
   })
-  add('railTop', 'import', 'Import .wnote', 'FileInput', () => $('openPage').click())
-  add('rail', 'railImg', 'Insert image', 'ImagePlus', () => $('addImage').click())
+  add('railTop', 'import', 'Import .wnote or PDF', 'FileInput', () => $('openPage').click())
+  add('rail', 'railImg', 'Insert image or PDF', 'ImagePlus', () => $('addImage').click())
   add('rail', 'railPaper', 'Paper', 'NotebookPen', () => settings('Paper'))
   add('rail', 'railPdf', 'Export PDF', 'FileDown', exportDialog)
   if (!isIPad) add('rail', 'railDir', 'Open notes folder', 'FolderOpen', () => host('notes'))
@@ -636,11 +601,22 @@ window.addEventListener('openPage', () => {
 })
 
 $('openPage').onchange = (e) => {
-  importNote(e.target.files[0])
+  const file = e.target.files[0]
+  if (file?.name.toLowerCase().endsWith('.pdf')) insertFile(file)
+  else if (file) importNote(file)
   e.target.value = ''
 }
+async function insertFile(file) {
+  if (!file) return
+  try {
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+      const { insertPDF } = await import('./drawing.js')
+      await insertPDF(file)
+    } else if (file.type.startsWith('image/')) await addImage(file)
+  } catch (e) { toast(e.message) }
+}
 $('addImage').onchange = (e) => {
-  addImage(e.target.files[0])
+  insertFile(e.target.files[0])
   e.target.value = ''
 }
 document.addEventListener('paste', (e) => {
@@ -650,7 +626,7 @@ document.addEventListener('paste', (e) => {
   const file = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'))
   if (file) {
     e.preventDefault()
-    addImage(file)
+    addImage(file, true)
   }
 })
 window.ondragover = (e) => e.preventDefault()
@@ -659,7 +635,7 @@ window.ondrop = (e) => {
   if ($('dialog').open) return
   const f = e.dataTransfer.files[0]
   if (f?.name.toLowerCase().endsWith('.wnote')) importNote(f)
-  else if (f?.type.startsWith('image/')) addImage(f)
+  else insertFile(f)
 }
 window.oncontextmenu = (e) => {
   if (!['textarea', 'input'].includes(e.target.localName)) e.preventDefault()

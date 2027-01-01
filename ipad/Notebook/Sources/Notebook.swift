@@ -270,6 +270,11 @@ public final class Notebook {
             if folder, !(try files.contentsOfDirectory(atPath: source.path)).isEmpty {
                 throw NotebookError("Folder is not empty.")
             }
+            if message["permanent"] as? Bool == true {
+                try files.removeItem(at: source)
+                if !folder { versions.removeValue(forKey: id) }
+                return true
+            }
             try files.createDirectory(at: deleted, withIntermediateDirectories: true)
             try rejectLink(deleted)
             let recovery = deleted.appendingPathComponent(UUID().uuidString, isDirectory: true)

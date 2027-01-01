@@ -148,6 +148,7 @@ export function palette(p) {
     render()
   })
   for (const [i, n] of ['PenTool', 'Highlighter'].entries()) tabs.children[i].prepend(icon(n, 14))
+  const auto = button(panel, 'Automatic', null, () => apply('#f4eee5', true))
   panel.append(options, el('hr'), head, favs, editor)
   head.append(el('small', '', 'Favourite colors'))
   const manage = button(head, 'Edit', null, () => {
@@ -178,7 +179,8 @@ export function palette(p) {
     },
     16
   )
-  function apply(c) {
+  function apply(c, automatic = false) {
+    if (key === "pen") prefs.fixedInk = !automatic
     prefs[key] = c
     remember()
     const field = $('inlineText')
@@ -206,10 +208,13 @@ export function palette(p) {
       b.style.setProperty('--c', c)
       b.replaceChildren(el('span'))
       if (remove) b.append(icon('X', 12))
-      else b.setAttribute('aria-pressed', currentColor(key).toLowerCase() === c)
+      else b.setAttribute('aria-pressed', (key !== 'pen' || (prefs.fixedInk ?? (prefs.pen !== '#f4eee5'))) && currentColor(key).toLowerCase() === c)
     }
   }
   function render() {
+    auto.hidden = key !== 'pen'
+    auto.replaceChildren('Automatic')
+    if (!(prefs.fixedInk ?? (prefs.pen !== '#f4eee5'))) auto.append(icon('Check', 14))
     draw(options, samples[key])
     if (!prefs.favourites.length) editing = false
     manage.hidden = !prefs.favourites.length
@@ -225,6 +230,6 @@ export function palette(p) {
   render()
 }
 export function updateInk() {
-  const c = tool === 'mark' ? prefs.mark : inkColor(currentColor('pen'))
+  const c = tool === 'mark' ? prefs.mark : prefs.fixedInk ? currentColor('pen') : inkColor(currentColor('pen'))
   $('colors').style.setProperty('--tone', c)
 }

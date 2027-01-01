@@ -65,6 +65,7 @@ export function art(o, white = false, files = assets, light = lightPaper) {
       y: o.y,
       width: o.w,
       height: o.h,
+      preserveAspectRatio: 'none',
       href: 'data:image/' + o.file.split('.').at(-1) + ';base64,' + files[o.file],
     })
   if (o.type === 'text') {
@@ -207,9 +208,25 @@ function broadcast(a) {
   const detail = { page: doc.id, id, color, size, type, fixedInk, d, x: a.shape?.x || 0, y: a.shape?.y || 0 }
   window.dispatchEvent(new CustomEvent('inkPreview', { detail }))
 }
+// Quantize shared edges only at display time. Do not change the saved geometry.
+function imagePixels(node, o) {
+  if (!doc.items.some(other => other !== o && other.type === 'img' && (
+    (Math.min(o.x+o.w,other.x+other.w) > Math.max(o.x,other.x) &&
+      Math.min(Math.abs(o.y+o.h-other.y), Math.abs(other.y+other.h-o.y)) < .001) ||
+    (Math.min(o.y+o.h,other.y+other.h) > Math.max(o.y,other.y) &&
+      Math.min(Math.abs(o.x+o.w-other.x), Math.abs(other.x+other.w-o.x)) < .001)))) return
+  const unit = devicePixelRatio * scale
+  const pixel = n => Math.round(n * unit) / unit
+  const x = pixel(o.x), y = pixel(o.y + HEAD) - HEAD
+  node.setAttribute('x', x)
+  node.setAttribute('y', y)
+  node.setAttribute('width', Math.max(1/unit, pixel(o.x + o.w) - x))
+  node.setAttribute('height', Math.max(1/unit, pixel(o.y + o.h + HEAD) - HEAD - y))
+}
 function drawObject(o) {
   for (const [slot, preview] of previews) if (preview.id === o.id) clearPreview(slot)
   const node = art(o)
+  if (o.type === 'img') imagePixels(node, o)
   node.obj = o
   node.dataset.ink = ''
   nodes.set(o, node)
@@ -326,6 +343,7 @@ function dimensions() {
   view.style.setProperty('--titleWidth', Math.max(285, view.clientWidth / scale - 80) + 'px')
   $('bounds').style.width = px + 'px'
   $('bounds').style.height = py + HEAD * scale + 'px'
+  for (const [item, node] of nodes) if (item.type === 'img') imagePixels(node, item)
   canvas.setAttribute('viewBox', '0 0 ' + width + ' ' + py / scale)
   canvas.setAttribute('width', px)
   canvas.setAttribute('height', py)
@@ -839,6 +857,30 @@ function snapImage(left, right, skip) {
   return hit ? delta : 0
 }
 
+function joinImages(a, x, y) {
+  let best = 7 / scale, snap
+  for (const other of doc.items) {
+    if (other.type !== 'img' || selection.has(other)) continue
+    const right = other.x + other.w, bottom = other.y + other.h
+    for (const edge of [bottom, other.y - a.r.h]) {
+      if (edge >= 0 && Math.abs(y-edge) < best && x < right && x+a.r.w > other.x) {
+        best = Math.abs(y-edge)
+        snap = [Math.abs(x-other.x)*scale < 7 ? other.x : a.r.x+a.dx, edge]
+      }
+    }
+    for (const edge of [right, other.x - a.r.w]) {
+      if (edge >= 0 && Math.abs(x-edge) < best && y < bottom && y+a.r.h > other.y) {
+        best = Math.abs(x-edge)
+        snap = [edge, Math.abs(y-other.y)*scale < 7 ? other.y : y]
+      }
+    }
+  }
+  if (snap) {
+    a.dx = snap[0] - a.r.x
+    a.dy = snap[1] - a.r.y
+    $('paper').classList.remove('snapRow')
+  }
+}
 function snapRow(top, bottom, skip) {
   const paper = $('paper')
   paper.classList.remove('snapRow')
@@ -979,6 +1021,33 @@ function inkPoints(a) {
   }
   return a.points
 }
+window.addEventListener('pageTop', () => {
+  if (act || $('dialog').open) return
+  stopWheel()
+  resetTouch?.()
+  view.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+})
+let lastClick
+const fixedPen = () => prefs.fixedInk ?? (prefs.pen !== '#f4eee5')
+// Sample underlying media only. SVG ink and text do not affect contrast.
+function penAt(x, y) {
+  if (fixedPen()) return { color: prefs.pen, fixedInk: true }
+  for (let i = doc.items.length - 1; i >= 0; i--) {
+    const o = doc.items[i]
+    if (o.type !== 'img' || x < o.x || y < o.y || x >= o.x + o.w || y >= o.y + o.h) continue
+    try {
+      const node = nodes.get(o)
+      const sample = document.createElement('canvas')
+      sample.width = sample.height = 1
+      const ctx = sample.getContext('2d')
+      ctx.drawImage(node, -(x-o.x), -(y-o.y), o.w, o.h)
+      const pixel = ctx.getImageData(0, 0, 1, 1).data
+      if (pixel[3] < 128) continue
+      return { color: luma(pixel) > 150 ? '#212121' : '#f4eee5', fixedInk: true }
+    } catch { continue }
+  }
+  return { color: '#f4eee5', fixedInk: false }
+}
 function down(e) {
   if (act || !doc || e.button === 2 || $('dialog').open) return
   if ($('inlineText')) {
@@ -989,11 +1058,11 @@ function down(e) {
   hide()
   const [x, y] = toLocal(e),
     obj = at(e)
+  if (e.pointerType === 'mouse' && e.button === 0) lastClick = { page: doc.id, x, y }
   let type = hand || (!isIPad && e.pointerType === 'touch') || e.button === 1 ? 'hand' : tool
   const corner = e.target.closest('[data-grip]')?.dataset.grip
-  const imageDrag =
-    obj?.type === 'img' && e.pointerType === 'mouse' && !e.altKey && !e.shiftKey && type === 'pen'
-  if (type !== 'hand' && (corner || imageDrag)) type = 'select'
+  const direct = tool === 'hand' && obj && !hand && e.button === 0
+  if (direct || (type !== 'hand' && corner)) type = 'select'
   if (type !== 'select' && type !== 'lasso' && type !== 'hand' && selection.size) {
     selection.clear()
     showSelection()
@@ -1055,6 +1124,12 @@ function down(e) {
       act.obj = [...selection][0]
       return
     }
+    if (obj && !selection.has(obj) && !direct) {
+      act.hit = obj
+      if (!e.shiftKey) selection.clear()
+      showSelection()
+      return
+    }
     if (obj && !selection.has(obj)) {
       if (!e.shiftKey) selection.clear()
       selection.add(obj)
@@ -1078,8 +1153,7 @@ function down(e) {
     color: type === 'mark' ? prefs.mark : prefs.pen,
     d: 'M' + x + ' ' + y + 'l.1 .1',
   }
-  // A dark annotation on a light screenshot must stay dark in either theme.
-  if (obj?.type === 'img' && luma(rgb(o.color)) < 72) o.fixedInk = true
+  if (type !== 'mark') Object.assign(o, penAt(x, y))
   o.id = crypto.randomUUID()
   act.o = o
   act.pencilZoom = isIPad && e.pointerType === 'pen' && type !== 'line' ? scale : 0
@@ -1131,6 +1205,7 @@ function move(e) {
     return
   }
   if (a.type === 'select') {
+    if (!a.area && Math.hypot(dx, dy) * scale < 4) return
     $('outline')?.remove()
     a.area = { x: Math.min(x, a.x), y: Math.min(y, a.y), w: Math.abs(dx), h: Math.abs(dy) }
     outline(a.area)
@@ -1154,6 +1229,7 @@ function move(e) {
       const y = a.r.y + a.dy
       const offset = snapRow(y, y + a.r.h, free || (group && !a.dy))
       if (offset !== null && y + offset >= 0) a.dy += offset
+      if (!group && !free) joinImages(a, x, y)
     }
     for (const o of selection) {
       const n = nodes.get(o)
@@ -1261,11 +1337,16 @@ export function finish() {
     showSelection()
   } else if (a.cut?.cuts.size) commit(doc.items.flatMap((o) => a.cut.cuts.get(o) ?? [o]))
   else if (a.erased?.size) commit(doc.items.filter((o) => !a.erased.has(o)))
-  else if (a.area) {
+  else if (a.type === 'select' && a.hit && !a.area) {
+    selection.add(a.hit)
+    showSelection()
+  } else if (a.area) {
     const r = a.area
     selection = new Set(
       doc.items.filter(
-        (o) => o.x + o.w >= r.x && o.x <= r.x + r.w && o.y + o.h >= r.y && o.y <= r.y + r.h
+        (o) => !(o.type === 'img' && r.x >= o.x && r.y >= o.y &&
+          r.x + r.w <= o.x + o.w && r.y + r.h <= o.y + o.h) &&
+          o.x + o.w >= r.x && o.x <= r.x + r.w && o.y + o.h >= r.y && o.y <= r.y + r.h
       )
     )
     showSelection()
@@ -1280,6 +1361,7 @@ export function finish() {
     selection = next
     commit(list)
   } else if (a.type === 'move' || a.type === 'scale' || a.type === 'hand') showSelection()
+  if (prefs.returnToPen && (a.cut?.cuts.size || a.erased?.size)) choose('pen')
 }
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Alt') canvas.classList.add('annotate')
@@ -1290,7 +1372,8 @@ window.addEventListener('keyup', (e) => {
 // A second finger changes a tentative object drag into a pinch. No edit or
 // undo entry should survive that transition.
 function fingerSelect(e) {
-  if (hand || (tool !== 'lasso' && (tool !== 'select' || (!at(e) && !e.target.closest('[data-grip]'))))) return
+  if (hand || (tool === 'hand' && !at(e))) return
+  if (tool !== 'hand' && (tool !== 'lasso' && (tool !== 'select' || (!at(e) && !e.target.closest('[data-grip]'))))) return
   const previous = new Set(selection)
   down(e)
   const action = act
@@ -1410,7 +1493,8 @@ function textInput(x, y, original, ruled = !!original?.ruled, click) {
   const { step, start } = ruled && original ? original : ruling(doc.paper)
   const base = ruled && original ? original.y + original.baseline : y
   let size = original?.size || prefs.font
-  input.dataset.inkColor = original?.color || prefs.pen
+  let ink = original || penAt(x,y)
+  input.dataset.inkColor = ink.color
   input.id = 'inlineText'
   input.spellcheck = false
   input.setAttribute('autocorrect', 'off')
@@ -1421,7 +1505,7 @@ function textInput(x, y, original, ruled = !!original?.ruled, click) {
     input.rows = 1
   } else input.placeholder = 'Type here…'
   input.value = original?.text || ''
-  input.style.color = old?.getAttribute('fill') || inkColor(input.dataset.inkColor)
+  input.style.color = old?.getAttribute('fill') || (ink.fixedInk ? ink.color : inkColor(ink.color))
   input.style.left = x * scale + 'px'
   input.style.top = y * scale + 'px'
   input.style.transform = 'scale(' + scale + ')'
@@ -1482,8 +1566,8 @@ function textInput(x, y, original, ruled = !!original?.ruled, click) {
       if (original) commit(doc.items.filter((o) => o !== original))
       return
     }
-    if (original && original.text === text && original.size === size && color === original.color) return
-    const o = { ...original, type: 'text', x, y, ...measured, size, color, text }
+    if (original && original.text === text && original.size === size && color === original.color && ink.fixedInk === original.fixedInk) return
+    const o = { ...original, type: 'text', fixedInk: !!ink.fixedInk, x, y, ...measured, size, color, text }
     if (ruled) {
       o.ruled = true
       o.step = step
@@ -1517,7 +1601,9 @@ function textInput(x, y, original, ruled = !!original?.ruled, click) {
     }
   input.applyInk = (value) => {
     input.dataset.inkColor = value
-    input.style.color = inkColor(value)
+    ink = penAt(x,y)
+    input.dataset.inkColor = ink.color
+    input.style.color = ink.fixedInk ? ink.color : inkColor(ink.color)
     notify()
   }
   input.finishEdit = () => end(true)
@@ -1561,7 +1647,7 @@ function textInput(x, y, original, ruled = !!original?.ruled, click) {
   if (ruled) followCaret()
 }
 
-export async function addImage(file) {
+export async function addImage(file, paste = false) {
   if (!file || !doc) return
   const origin = doc,
     img = new Image(),
@@ -1595,12 +1681,15 @@ export async function addImage(file) {
     const images = new Set(doc.items.filter((o) => o.type === 'img').map((o) => o.file))
     if ([...images].reduce((n, id) => n + assets[id].length, data.length) > 139810000)
       throw Error('Images exceed 100 MB. Start another page.')
-    const y = Math.max(40, extent() + 32, view.scrollTop / scale - HEAD + 40),
+    const top = view.scrollTop / scale - HEAD, left = view.scrollLeft / scale
+    const here = paste && lastClick?.page === doc.id && lastClick.x >= left && lastClick.y >= top &&
+      lastClick.x < left + view.clientWidth / scale && lastClick.y < top + view.clientHeight / scale
+    const y = here ? lastClick.y : Math.max(0, top + 40, paste ? 0 : extent() + 32),
       // Always leave both upper corner handles in view, even with a narrow window.
       w = Math.min(WRITE, Math.max(32, view.clientWidth / scale - 72)),
       h = (w * img.naturalHeight) / img.naturalWidth
     if (h > 50000) throw Error('Image is too tall.')
-    const x = view.scrollLeft / scale + LEFT
+    const x = here ? lastClick.x : left + LEFT
     const o = { type: 'img', x, y, w, h, file: crypto.randomUUID() + '.' + ext }
     assets[o.file] = data
     selection.clear()
@@ -1611,10 +1700,87 @@ export async function addImage(file) {
     if (tool !== 'select') choose('select')
     selection.add(o)
     showSelection()
-    if ((y + h + HEAD + 12) * scale > view.scrollTop + view.clientHeight)
+    if (!paste && (y + h + HEAD + 12) * scale > view.scrollTop + view.clientHeight)
       view.scrollTop = (y + HEAD - 40) * scale
     toast('Drag to move · Drag a corner to resize')
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+export async function insertPDF(file) {
+  if (file.size > 100 * 1024 * 1024) throw Error('PDF exceeds 100 MB.')
+  const origin = doc
+  toast('Reading PDF…')
+  const pdf = await import('./pdfReader.js')
+  // Load the parser locally, including under WKWebView's private URL scheme.
+  await import('./pdfParser.js')
+  const task = pdf.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, useWorkerFetch: false })
+  const items = [], media = {}
+  let offset = 0, bytes = 0
+  try {
+    const source = await task.promise
+    for (let n = 1; n <= source.numPages; n++) {
+      if (origin !== doc) throw Error('Page changed. Import again.')
+      const page = await source.getPage(n)
+      const ratio = WRITE / page.getViewport({ scale: 1 }).width
+      const viewport = page.getViewport({ scale: ratio })
+      const { items: runs } = await page.getTextContent()
+      const text = runs.filter(run => run.str?.trim())
+      const start = items.length
+      const graphics = !text.length || (await page.getOperatorList()).fnArray.some(op =>
+        [pdf.OPS.paintImageXObject, pdf.OPS.paintInlineImageXObject, pdf.OPS.paintImageMaskXObject,
+          pdf.OPS.constructPath, pdf.OPS.shadingFill].includes(op))
+      if (text.length) {
+        for (const run of text) {
+          const [x, y] = viewport.convertToViewportPoint(run.transform[4], run.transform[5])
+          const size = clamp(run.height * ratio, 1, 240)
+          items.push({ type:'text', text:run.str, x:LEFT + Math.max(0,x), y:offset + Math.max(0,y-size),
+            size, fixedInk:graphics, color:graphics ? '#212121' : '#f4eee5', w:run.width * ratio, h:size*1.4 })
+        }
+      }
+      if (graphics) {
+        const canvas = el('canvas')
+        const target = page.getViewport({ scale: ratio * Math.min(2, Math.sqrt(12000000/(WRITE*viewport.height))) })
+        canvas.width = Math.ceil(target.width)
+        canvas.height = Math.ceil(target.height)
+        const context = canvas.getContext('2d')
+        // Keep diagrams and scans beneath the editable text runs.
+        if (text.length) context.fillText = context.strokeText = () => {}
+        await page.render({ canvasContext:context, viewport:target }).promise
+        const key = crypto.randomUUID() + '.png'
+        if (text.length && !new Uint32Array(context.getImageData(0,0,canvas.width,canvas.height).data.buffer)
+            .some(pixel => pixel !== 0xffffffff)) {
+          for (let i = start; i < items.length; i++) {
+            items[i].fixedInk = false
+            items[i].color = '#f4eee5'
+          }
+          canvas.width = 0
+          offset += viewport.height + 32
+          page.cleanup()
+          continue
+        }
+        const data = canvas.toDataURL().split(',')[1]
+        canvas.width = 0
+        if (!data || data.length > 44739244 || (bytes += data.length) > 139810000) throw Error('PDF images are too large.')
+        media[key] = data
+        items.splice(start,0,{type:'img',file:key,x:LEFT,y:offset,w:WRITE,h:viewport.height})
+      }
+      offset += viewport.height + 32
+      page.cleanup()
+    }
+    if (origin !== doc || act || view.inert || $('inlineText')) throw Error('Page changed. Import again.')
+    const used = new Set(doc.items.filter(o => o.file).map(o => o.file))
+    for (const key of used) bytes += assets[key].length
+    if (bytes > 139810000 || offset + extent() > 9900000 || JSON.stringify(items).length > 12000000)
+      throw Error('PDF too large for this page.')
+    const top = extent() + 32
+    for (const item of items) item.y += top
+    Object.assign(assets, media)
+    selection.clear()
+    commit(doc.items.concat(items))
+    grow(LEFT + WRITE, extent())
+    view.scrollTop = (top + HEAD - 20) * scale
+    toast('PDF imported')
+  } finally { await task.destroy() }
 }
